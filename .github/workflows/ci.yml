@@ -170,6 +170,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify lockfile is in sync with manifests
+        run: |
+          npm install --package-lock-only
+          git diff --exit-code package-lock.json
+
       - name: Verify dependency tree is complete
         run: |
           # Fail fast if the lockfile has dangling dependency edges (e.g. a
@@ -218,6 +223,11 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Verify lockfile is in sync with manifests
+        run: |
+          npm install --package-lock-only
+          git diff --exit-code package-lock.json
 
       - name: Verify dependency tree is complete
         run: |
