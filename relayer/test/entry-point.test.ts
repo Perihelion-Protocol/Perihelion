@@ -18,7 +18,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const BIN_NAME = "perihelion-relayer";
-const EXPECTED_EXPORTS = ["Relayer", "EVMSourceWatcher", "SorobanDestinationDelivery", "messageKeyString"];
+const EXPECTED_EXPORTS = [
+  "Relayer",
+  "EVMSourceWatcher",
+  "SorobanDestinationDelivery",
+  "messageKeyString",
+];
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const entry = pathToFileURL(join(pkgRoot, "src", "index.ts")).href;
@@ -40,12 +45,16 @@ test("importing the package with no environment configured leaves the process al
     const after = process.listenerCount("SIGINT") + process.listenerCount("SIGTERM");
     console.log(JSON.stringify({ exports: Object.keys(mod), signalListenersAdded: after - before }));
   `;
-  const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
-    cwd: pkgRoot,
-    env: unconfiguredEnv(),
-    encoding: "utf8",
-    timeout: 30_000,
-  });
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "tsx", "--input-type=module", "-e", script],
+    {
+      cwd: pkgRoot,
+      env: unconfiguredEnv(),
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
 
   assert.equal(result.status, 0, `importer exited with ${result.status}: ${result.stderr}`);
   const lines = result.stdout.trim().split("\n");

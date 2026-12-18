@@ -18,11 +18,7 @@
  */
 
 import { zeroAddress } from "viem";
-import type {
-  PublicClient,
-  WalletClient,
-  Address,
-} from "viem";
+import type { PublicClient, WalletClient, Address } from "viem";
 import type { Intent, Hex } from "./types.js";
 import { ESCROW_ABI } from "./escrow-abi.js";
 
@@ -93,8 +89,8 @@ export class PerihelionEscrowClient {
       payer ??
       this.walletClient.account?.address ??
       (intent.preferredSolver !== "0x0000000000000000000000000000000000000000"
-        ? (intent.preferredSolver)
-        : (intent.user));
+        ? intent.preferredSolver
+        : intent.user);
 
     const fee = await this.publicClient.readContract({
       address: this.escrowAddress,
@@ -121,11 +117,7 @@ export class PerihelionEscrowClient {
    *   over the actual LayerZero cost is refunded by the endpoint to the caller.
    * @returns The transaction hash.
    */
-  async lock(
-    intent: Intent,
-    signature: Hex,
-    value: bigint,
-  ): Promise<Hex> {
+  async lock(intent: Intent, signature: Hex, value: bigint): Promise<Hex> {
     const account = this.walletClient.account;
     if (!account) throw new Error("wallet client has no account");
 
@@ -292,22 +284,14 @@ export class PerihelionEscrowClient {
 
   // Read locks(intentHash), optionally at a pinned block; undefined if no lock exists.
   private async _readLock(intentHash: Hex, blockNumber?: bigint): Promise<Lock | undefined> {
-    const [
-      solver,
-      user,
-      asset,
-      amount,
-      minDestAmount,
-      deadline,
-      released,
-      refunded,
-    ] = await this.publicClient.readContract({
-      address: this.escrowAddress,
-      abi: ESCROW_ABI,
-      functionName: "locks",
-      args: [intentHash],
-      blockNumber,
-    });
+    const [solver, user, asset, amount, minDestAmount, deadline, released, refunded] =
+      await this.publicClient.readContract({
+        address: this.escrowAddress,
+        abi: ESCROW_ABI,
+        functionName: "locks",
+        args: [intentHash],
+        blockNumber,
+      });
     if (user === zeroAddress) return undefined;
     return {
       solver,

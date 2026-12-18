@@ -58,12 +58,18 @@ test("loadConfig defaults mempoolUrl to the mempool's own default port", () => {
 });
 
 test("loadConfig accepts a valid https:// mempoolUrl", () => {
-  const config = loadConfig({ ...baseSolverEnv(), PERIHELION_MEMPOOL_URL: "https://mempool.perihelion.xyz" });
+  const config = loadConfig({
+    ...baseSolverEnv(),
+    PERIHELION_MEMPOOL_URL: "https://mempool.perihelion.xyz",
+  });
   assert.equal(config.mempoolUrl, "https://mempool.perihelion.xyz");
 });
 
 test("loadConfig accepts a valid http://localhost mempoolUrl", () => {
-  const config = loadConfig({ ...baseSolverEnv(), PERIHELION_MEMPOOL_URL: "http://localhost:3000" });
+  const config = loadConfig({
+    ...baseSolverEnv(),
+    PERIHELION_MEMPOOL_URL: "http://localhost:3000",
+  });
   assert.equal(config.mempoolUrl, "http://localhost:3000");
 });
 
@@ -160,8 +166,7 @@ test("loadExecutorConfig throws a single consolidated error when required vars a
 
 test("loadExecutorConfig rejects a malformed escrow address", () => {
   assert.throws(
-    () =>
-      loadExecutorConfig({ ...baseExecutorEnv(), PERIHELION_ESCROW_ADDRESS: "not-an-address" }),
+    () => loadExecutorConfig({ ...baseExecutorEnv(), PERIHELION_ESCROW_ADDRESS: "not-an-address" }),
     /PERIHELION_ESCROW_ADDRESS must be a 0x-prefixed 20-byte EVM address/,
   );
 });
@@ -175,15 +180,15 @@ test("loadExecutorConfig rejects a non-positive source chain id", () => {
 
 test("loadExecutorConfig requires PERIHELION_SOURCE_CHAIN_ID instead of defaulting", () => {
   const { PERIHELION_SOURCE_CHAIN_ID: _omitted, ...env } = baseExecutorEnv();
-  assert.throws(
-    () => loadExecutorConfig(env),
-    /PERIHELION_SOURCE_CHAIN_ID is required/,
-  );
+  assert.throws(() => loadExecutorConfig(env), /PERIHELION_SOURCE_CHAIN_ID is required/);
 });
 
 test("loadExecutorConfig accepts legacy variable names with a deprecation warning", () => {
-  const { PERIHELION_SOROBAN_RPC_URL: _rpc, PERIHELION_SETTLEMENT_CONTRACT_ID: _contract, ...env } =
-    baseExecutorEnv();
+  const {
+    PERIHELION_SOROBAN_RPC_URL: _rpc,
+    PERIHELION_SETTLEMENT_CONTRACT_ID: _contract,
+    ...env
+  } = baseExecutorEnv();
   const warnings: string[] = [];
   const config = loadExecutorConfig(
     {
@@ -191,7 +196,7 @@ test("loadExecutorConfig accepts legacy variable names with a deprecation warnin
       PERIHELION_STELLAR_RPC_URL: "https://soroban-testnet.stellar.org",
       PERIHELION_SETTLEMENT_CONTRACT: "0".repeat(64),
     },
-    { warn: (message) => warnings.push(message) },
+    { warn: (message: string) => warnings.push(message) },
   );
   assert.equal(config.sorobanRpcUrl, "https://soroban-testnet.stellar.org");
   assert.equal(config.settlementContractId, "0".repeat(64));
@@ -202,7 +207,7 @@ test("loadExecutorConfig accepts legacy variable names with a deprecation warnin
 test("loadExecutorConfig rejects a PERIHELION_SOLVER_ADDRESS that differs from the key-derived address", () => {
   assert.throws(
     () => loadExecutorConfig({ ...baseExecutorEnv(), PERIHELION_SOLVER_ADDRESS: VALID_SOLVER }),
-    /PERIHELION_SOLVER_ADDRESS does not match the address derived from PERIHELION_EVM_PRIVATE_KEY/,
+    /PERIHELION_SOLVER_ADDRESS \(0x[0-9a-fA-F]{40}\) does not match the address derived from PERIHELION_EVM_PRIVATE_KEY/,
   );
 });
 
@@ -214,10 +219,7 @@ test("loadExecutorConfig accepts a PERIHELION_SOLVER_ADDRESS that matches the ke
 
 test("loadExecutorConfig rejects a missing STELLAR_NETWORK", () => {
   const { STELLAR_NETWORK: _omitted, ...env } = baseExecutorEnv();
-  assert.throws(
-    () => loadExecutorConfig(env),
-    /STELLAR_NETWORK is required/,
-  );
+  assert.throws(() => loadExecutorConfig(env), /STELLAR_NETWORK is required/);
 });
 
 test("loadExecutorConfig returns a valid config when all required vars are present", () => {

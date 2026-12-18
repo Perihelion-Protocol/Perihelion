@@ -89,11 +89,7 @@ export interface SolverConfig {
  * stroops) from an env var. Empty/unset yields `0n`. A negative or
  * non-integer value is pushed onto `errors` and yields `0n`.
  */
-function parseNonNegativeBigInt(
-  raw: string | undefined,
-  name: string,
-  errors: string[],
-): bigint {
+function parseNonNegativeBigInt(raw: string | undefined, name: string, errors: string[]): bigint {
   if (raw === undefined || raw.trim() === "") return 0n;
   let value: bigint;
   try {
@@ -291,9 +287,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SolverConfig {
       );
     }
   } catch {
-    errors.push(
-      `PERIHELION_MEMPOOL_URL must be a valid URL, got: "${rawMempoolUrl}"`,
-    );
+    errors.push(`PERIHELION_MEMPOOL_URL must be a valid URL, got: "${rawMempoolUrl}"`);
   }
 
   // --- Optional: status token for mempool PATCH /intents/:hash/status ---

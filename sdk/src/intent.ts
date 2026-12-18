@@ -360,7 +360,6 @@ export function horizonTrustlineCheck(horizon: HorizonClientLike): TrustlineChec
 
 /** Options for {@link buildIntent}. */
 export interface BuildOptions {
-=======
   /**
    * Minimum notional below which a warning is emitted, denominated in a fixed
    * 6-decimal basis (1_000_000 = $1 USD-equivalent) — the same basis as

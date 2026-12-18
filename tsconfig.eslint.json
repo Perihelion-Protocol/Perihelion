@@ -5,6 +5,8 @@
     "rootDir": "."
   },
   "include": [
+    "node-common/src/**/*",
+    "node-common/test/**/*",
     "sdk/src/**/*",
     "sdk/test/**/*",
     "relayer/src/**/*",

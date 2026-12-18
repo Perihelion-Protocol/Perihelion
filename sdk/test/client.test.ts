@@ -41,15 +41,21 @@ function makeClient(
 // ─── constructor: URL validation ──────────────────────────────────────────────
 
 test("constructor accepts a valid https:// URL", () => {
-  assert.doesNotThrow(() => makeClient((() => {}) as unknown as typeof fetch, "https://mempool.perihelion.xyz"));
+  assert.doesNotThrow(() =>
+    makeClient((() => {}) as unknown as typeof fetch, "https://mempool.perihelion.xyz"),
+  );
 });
 
 test("constructor accepts a valid http://localhost URL (loopback, no warning)", () => {
-  assert.doesNotThrow(() => makeClient((() => {}) as unknown as typeof fetch, "http://localhost:3000"));
+  assert.doesNotThrow(() =>
+    makeClient((() => {}) as unknown as typeof fetch, "http://localhost:3000"),
+  );
 });
 
 test("constructor accepts http://127.0.0.1 (loopback, no warning)", () => {
-  assert.doesNotThrow(() => makeClient((() => {}) as unknown as typeof fetch, "http://127.0.0.1:3000"));
+  assert.doesNotThrow(() =>
+    makeClient((() => {}) as unknown as typeof fetch, "http://127.0.0.1:3000"),
+  );
 });
 
 test("constructor accepts http://[::1] (IPv6 loopback, no warning)", () => {
@@ -83,14 +89,19 @@ test("constructor normalises a URL with multiple trailing slashes (no double-sla
     capturedUrl = url.toString();
     return new Response(JSON.stringify({ records: [], nextCursor: undefined }), { status: 200 });
   };
-  const client = new PerihelionClient({ mempoolUrl: "https://mempool.example.com//", fetch: fetchImpl as typeof fetch });
+  const client = new PerihelionClient({
+    mempoolUrl: "https://mempool.example.com//",
+    fetch: fetchImpl as typeof fetch,
+  });
   await client.listPending();
   assert.ok(!capturedUrl.includes("//intents"), `URL must not have double-slash: ${capturedUrl}`);
 });
 
 test("constructor warns on non-loopback http:// URL", () => {
   const warnings: string[] = [];
-  makeClient((() => {}) as unknown as typeof fetch, "http://remote.example.com/api", { warn: (message: string) => warnings.push(message) });
+  makeClient((() => {}) as unknown as typeof fetch, "http://remote.example.com/api", {
+    warn: (message: string) => warnings.push(message),
+  });
   assert.equal(warnings.length, 1, "expected exactly one warning");
   assert.ok(warnings[0].includes("http://"), `warning should mention http://: ${warnings[0]}`);
   assert.ok(warnings[0].includes("bearer"), `warning should mention bearer tokens: ${warnings[0]}`);
@@ -98,19 +109,25 @@ test("constructor warns on non-loopback http:// URL", () => {
 
 test("constructor does NOT warn for https:// on a remote host", () => {
   const warnings: string[] = [];
-  makeClient((() => {}) as unknown as typeof fetch, "https://remote.example.com/api", { warn: (message: string) => warnings.push(message) });
+  makeClient((() => {}) as unknown as typeof fetch, "https://remote.example.com/api", {
+    warn: (message: string) => warnings.push(message),
+  });
   assert.equal(warnings.length, 0, "no warning expected for https://");
 });
 
 test("constructor does NOT warn for http://localhost", () => {
   const warnings: string[] = [];
-  makeClient((() => {}) as unknown as typeof fetch, "http://localhost:3000", { warn: (message: string) => warnings.push(message) });
+  makeClient((() => {}) as unknown as typeof fetch, "http://localhost:3000", {
+    warn: (message: string) => warnings.push(message),
+  });
   assert.equal(warnings.length, 0, "no warning expected for loopback http://");
 });
 
 test("constructor does NOT warn for http://127.0.0.1", () => {
   const warnings: string[] = [];
-  makeClient((() => {}) as unknown as typeof fetch, "http://127.0.0.1:3000", { warn: (message: string) => warnings.push(message) });
+  makeClient((() => {}) as unknown as typeof fetch, "http://127.0.0.1:3000", {
+    warn: (message: string) => warnings.push(message),
+  });
   assert.equal(warnings.length, 0, "no warning expected for 127.0.0.1 http://");
 });
 
@@ -141,9 +158,12 @@ test("listPending accepts a non-default status", async () => {
   let capturedUrl = "";
   const fetchImpl = async (url: string | URL | Request) => {
     capturedUrl = url.toString();
-    return new Response(JSON.stringify({ records: [makeRecord("settled")], nextCursor: undefined }), {
-      status: 200,
-    });
+    return new Response(
+      JSON.stringify({ records: [makeRecord("settled")], nextCursor: undefined }),
+      {
+        status: 200,
+      },
+    );
   };
   const client = makeClient(fetchImpl as typeof fetch);
   const result = await client.listPending("settled");
@@ -196,16 +216,14 @@ test("listPending follows nextCursor to accumulate all pages", async () => {
     calls.push(u);
     if (u.includes("cursor=")) {
       // Second page: no more cursor
-      return new Response(
-        JSON.stringify({ records: [page2Record], nextCursor: undefined }),
-        { status: 200 },
-      );
+      return new Response(JSON.stringify({ records: [page2Record], nextCursor: undefined }), {
+        status: 200,
+      });
     }
     // First page: has a cursor pointing to next page
-    return new Response(
-      JSON.stringify({ records: [page1Record], nextCursor: "page2" }),
-      { status: 200 },
-    );
+    return new Response(JSON.stringify({ records: [page1Record], nextCursor: "page2" }), {
+      status: 200,
+    });
   };
   const client = makeClient(fetchImpl as typeof fetch);
   const result = await client.listPending();
@@ -282,7 +300,9 @@ function endlessServer(calls: string[], cursorFor: (n: number) => string) {
     calls.push(url.toString());
     const n = calls.length;
     const record = { ...makeRecord(), hash: "0x" + n.toString(16).padStart(64, "0") };
-    return new Response(JSON.stringify({ records: [record], nextCursor: cursorFor(n) }), { status: 200 });
+    return new Response(JSON.stringify({ records: [record], nextCursor: cursorFor(n) }), {
+      status: 200,
+    });
   }) as unknown as typeof fetch;
 }
 

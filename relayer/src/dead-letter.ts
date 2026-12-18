@@ -68,12 +68,7 @@ export interface DeadLetterStore {
 export class InMemoryDeadLetterStore implements DeadLetterStore {
   private readonly entries = new Map<string, DeadLetterEntry>();
 
-  add(
-    key: MessageKey,
-    pending: PendingMessage,
-    attempts: number,
-    lastError: string,
-  ): void {
+  add(key: MessageKey, pending: PendingMessage, attempts: number, lastError: string): void {
     this.entries.set(messageKeyString(key), {
       key,
       pending,

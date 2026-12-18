@@ -18,7 +18,7 @@
 
 import { createHash } from "node:crypto";
 
-import type { Hex, MempoolIntentStatus, PerihelionClient } from "@perihelion/sdk";
+import type { Hex, PerihelionClient } from "@perihelion/sdk";
 
 /**
  * Minimal logger interface. Compatible with the solver's existing logger.
@@ -175,7 +175,9 @@ export class ReleasedWatcher {
   constructor(options: ReleasedWatcherOptions) {
     const confirmations = options.confirmations ?? 1;
     if (!Number.isInteger(confirmations) || confirmations < 1) {
-      throw new Error(`released-watcher: confirmations must be an integer >= 1, got ${confirmations}`);
+      throw new Error(
+        `released-watcher: confirmations must be an integer >= 1, got ${confirmations}`,
+      );
     }
     this.source = options.source;
     this.client = options.client;

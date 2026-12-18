@@ -94,9 +94,7 @@ export function staticPriceOracle(table: ReadonlyMap<string, bigint>): PriceOrac
  * Build the price oracle from `env`. Returns `undefined` when the variable is
  * unset or blank, so callers decide whether pricing is required.
  */
-export function priceOracleFromEnv(
-  env: NodeJS.ProcessEnv = process.env,
-): PriceOracle | undefined {
+export function priceOracleFromEnv(env: NodeJS.ProcessEnv = process.env): PriceOracle | undefined {
   const raw = (env[PRICE_RATES_ENV] ?? "").trim();
   if (raw === "") return undefined;
   return staticPriceOracle(parseRateTable(raw));

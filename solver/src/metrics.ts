@@ -122,11 +122,7 @@ export class SolverMetrics implements Metrics {
    * 1. (destAsset, estimatedProfitSmallestUnits, feeSmallestUnits?) - exact profit units.
    * 2. (destAsset, minDestAmount, marginBps) - backward compatibility back-computing against minDestAmount.
    */
-  recordFillWon(
-    destAsset: string,
-    amountOrProfit: bigint,
-    bpsOrFee?: number | bigint,
-  ): void {
+  recordFillWon(destAsset: string, amountOrProfit: bigint, bpsOrFee?: number | bigint): void {
     const c = this.corridor(destAsset);
     c.fillsWon += 1;
     if (typeof bpsOrFee === "number") {
@@ -222,10 +218,7 @@ export class SolverMetrics implements Metrics {
    * newline (\n) -> \n
    */
   private escapeLabelValue(val: string): string {
-    return val
-      .replace(/\\/g, "\\\\")
-      .replace(/"/g, '\\"')
-      .replace(/\n/g, "\\n");
+    return val.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
   }
 
   /**
@@ -239,7 +232,9 @@ export class SolverMetrics implements Metrics {
     lines.push("# HELP solver_fills_attempted Total fills attempted per destination asset");
     lines.push("# TYPE solver_fills_attempted counter");
     for (const [asset, c] of Object.entries(snap.corridors)) {
-      lines.push(`solver_fills_attempted{asset="${this.escapeLabelValue(asset)}"} ${c.fillsAttempted}`);
+      lines.push(
+        `solver_fills_attempted{asset="${this.escapeLabelValue(asset)}"} ${c.fillsAttempted}`,
+      );
     }
 
     lines.push("# HELP solver_fills_won Fills successfully settled on-chain per destination asset");
@@ -248,29 +243,43 @@ export class SolverMetrics implements Metrics {
       lines.push(`solver_fills_won{asset="${this.escapeLabelValue(asset)}"} ${c.fillsWon}`);
     }
 
-    lines.push("# HELP solver_fills_lost Fills that failed on-chain or threw an executor error per destination asset");
+    lines.push(
+      "# HELP solver_fills_lost Fills that failed on-chain or threw an executor error per destination asset",
+    );
     lines.push("# TYPE solver_fills_lost counter");
     for (const [asset, c] of Object.entries(snap.corridors)) {
       lines.push(`solver_fills_lost{asset="${this.escapeLabelValue(asset)}"} ${c.fillsLost}`);
     }
 
-    lines.push("# HELP solver_estimated_profit_units Estimated profit sum (net of fees) in destination asset smallest units");
+    lines.push(
+      "# HELP solver_estimated_profit_units Estimated profit sum (net of fees) in destination asset smallest units",
+    );
     lines.push("# TYPE solver_estimated_profit_units counter");
     for (const [asset, c] of Object.entries(snap.corridors)) {
-      lines.push(`solver_estimated_profit_units{asset="${this.escapeLabelValue(asset)}"} ${c.estimatedProfitSmallestUnits}`);
+      lines.push(
+        `solver_estimated_profit_units{asset="${this.escapeLabelValue(asset)}"} ${c.estimatedProfitSmallestUnits}`,
+      );
     }
 
-    lines.push("# HELP solver_realized_profit_units Deprecated alias for solver_estimated_profit_units");
+    lines.push(
+      "# HELP solver_realized_profit_units Deprecated alias for solver_estimated_profit_units",
+    );
     lines.push("# TYPE solver_realized_profit_units counter");
     for (const [asset, c] of Object.entries(snap.corridors)) {
-      lines.push(`solver_realized_profit_units{asset="${this.escapeLabelValue(asset)}"} ${c.estimatedProfitSmallestUnits}`);
+      lines.push(
+        `solver_realized_profit_units{asset="${this.escapeLabelValue(asset)}"} ${c.estimatedProfitSmallestUnits}`,
+      );
     }
 
-    lines.push("# HELP solver_fees_total_wei Total fees paid in wei (deprecated: use leg-specific metrics)");
+    lines.push(
+      "# HELP solver_fees_total_wei Total fees paid in wei (deprecated: use leg-specific metrics)",
+    );
     lines.push("# TYPE solver_fees_total_wei counter");
     lines.push(`solver_fees_total_wei ${snap.totalFeesWei}`);
 
-    lines.push("# HELP solver_implausible_profit_triggers_total Quotes rejected by the implausible-profit sanity bound");
+    lines.push(
+      "# HELP solver_implausible_profit_triggers_total Quotes rejected by the implausible-profit sanity bound",
+    );
     lines.push("# TYPE solver_implausible_profit_triggers_total counter");
     lines.push(`solver_implausible_profit_triggers_total ${snap.implausibleProfitTriggers}`);
 
@@ -282,7 +291,9 @@ export class SolverMetrics implements Metrics {
     lines.push("# TYPE solver_lz_fee_wei counter");
     lines.push(`solver_lz_fee_wei ${snap.lzFeeWei}`);
 
-    lines.push("# HELP solver_stellar_fee_stroops Total transaction fees paid on Stellar in stroops");
+    lines.push(
+      "# HELP solver_stellar_fee_stroops Total transaction fees paid on Stellar in stroops",
+    );
     lines.push("# TYPE solver_stellar_fee_stroops counter");
     lines.push(`solver_stellar_fee_stroops ${snap.stellarFeeStroops}`);
 
@@ -292,7 +303,9 @@ export class SolverMetrics implements Metrics {
       lines.push(`solver_skips_total{reason="${this.escapeLabelValue(reason)}"} ${count}`);
     }
 
-    lines.push("# HELP solver_fill_stage_total Intents observed at each resumable executor stage (lock, wait-for-registration, fill)");
+    lines.push(
+      "# HELP solver_fill_stage_total Intents observed at each resumable executor stage (lock, wait-for-registration, fill)",
+    );
     lines.push("# TYPE solver_fill_stage_total counter");
     for (const [stage, count] of Object.entries(snap.fillStages)) {
       lines.push(`solver_fill_stage_total{stage="${this.escapeLabelValue(stage)}"} ${count}`);

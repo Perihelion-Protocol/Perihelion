@@ -6,7 +6,13 @@
 
 import assert from "node:assert/strict";
 import { test, mock, describe } from "node:test";
-import { buildIntent, hashIntent, perihelionDomain, type IntentRecord, type Hex } from "@perihelion/sdk";
+import {
+  buildIntent,
+  hashIntent,
+  perihelionDomain,
+  type IntentRecord,
+  type Hex,
+} from "@perihelion/sdk";
 import { Solver, FatalError, type Executor, type Logger } from "../src/solver.js";
 import { Executor as FillExecutor, DefiniteFailureError } from "../src/executor.js";
 import { type SolverConfig, loadConfig } from "../src/config.js";
@@ -14,6 +20,8 @@ import { type InventoryProvider, InFlightTracker } from "../src/inventory.js";
 import { RATE_SCALE, type PricingDeps, evaluate } from "../src/quote.js";
 import { type Metrics } from "../src/metrics.js";
 // Test fixtures
+/** A well-formed 65-byte (r,s,v) signature that does not verify against any signer. */
+const PLACEHOLDER_SIGNATURE = `0x${"ab".repeat(65)}` as Hex;
 const CHAIN_ID = 8453;
 const ESCROW_ADDRESS = "0x0000000000000000000000000000000000000001" as const;
 const USER_ADDRESS = "0x0000000000000000000000000000000000000002" as const;
@@ -55,7 +63,7 @@ function buildTestIntent() {
     sourceAmount: "1000000",
     destAsset: "native",
     minDestAmount: "990000",
-    deadline: Math.floor(Date.now() / 1000) + 600,
+    deadline: Math.floor(Date.now() / 1000) + 3_600,
   });
 }
 
@@ -63,7 +71,7 @@ function buildTestRecord(intent = buildTestIntent()): IntentRecord {
   const hash = hashIntent(intent, domain);
   return {
     intent,
-    signature: "0xdeadbeef" as Hex,
+    signature: PLACEHOLDER_SIGNATURE as Hex,
     hash,
     status: "pending",
     createdAt: Math.floor(Date.now() / 1000),
@@ -75,7 +83,7 @@ test("refuses to blindly proceed when the idempotency probe fails", async () => 
   const hash = hashIntent(intent, domain);
   const signed = {
     intent,
-    signature: "0xdeadbeef" as Hex,
+    signature: PLACEHOLDER_SIGNATURE as Hex,
     hash,
   };
 
@@ -95,7 +103,8 @@ test("refuses to blindly proceed when the idempotency probe fails", async () => 
       evmPrivateKey: "0x0000000000000000000000000000000000000000000000000000000000000001" as Hex,
       sorobanSecretKey: "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       escrowAddress: ESCROW_ADDRESS,
-      settlementContractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      settlementContractId:
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       sourceChainId: CHAIN_ID,
     },
     logger,
@@ -149,7 +158,15 @@ test("verifies signature only once for the same intent hash", async () => {
     json: async () => ({ records: [record], nextCursor: undefined }),
   })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, mockLogger, undefined, undefined, mockVerify, testPricingDeps);
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    undefined,
+    mockVerify,
+    testPricingDeps,
+  );
 
   // First tick - should verify
   await solver.tick();
@@ -157,11 +174,7 @@ test("verifies signature only once for the same intent hash", async () => {
 
   // Second tick with same intent - should use cache
   await solver.tick();
-  assert.equal(
-    verifyCallCount,
-    1,
-    "should not verify again for same hash (cached)"
-  );
+  assert.equal(verifyCallCount, 1, "should not verify again for same hash (cached)");
 });
 
 test("rejects intent with hash mismatch", async () => {
@@ -171,7 +184,7 @@ test("rejects intent with hash mismatch", async () => {
 
   const record: IntentRecord = {
     intent,
-    signature: "0xdeadbeef" as Hex,
+    signature: PLACEHOLDER_SIGNATURE as Hex,
     hash: wrongHash, // Mempool returned wrong hash
     status: "pending",
     createdAt: Math.floor(Date.now() / 1000),
@@ -203,7 +216,7 @@ test("rejects intent with hash mismatch", async () => {
 
   assert.ok(
     warnings.some((w) => w.includes("hash mismatch")),
-    "should warn about hash mismatch"
+    "should warn about hash mismatch",
   );
 });
 
@@ -216,7 +229,7 @@ test("hash-mismatch warning is emitted once, not once per tick", async () => {
 
   const record: IntentRecord = {
     intent,
-    signature: "0xdeadbeef" as Hex,
+    signature: PLACEHOLDER_SIGNATURE as Hex,
     hash: wrongHash,
     status: "pending",
     createdAt: Math.floor(Date.now() / 1000),
@@ -225,12 +238,16 @@ test("hash-mismatch warning is emitted once, not once per tick", async () => {
   const warnings: string[] = [];
   const mockLogger: Logger = {
     info: () => {},
-    warn: (msg) => { warnings.push(msg); },
+    warn: (msg) => {
+      warnings.push(msg);
+    },
     error: () => {},
   };
 
   const mockExecutor: Executor = {
-    fill: async () => { throw new Error("fill should not be called"); },
+    fill: async () => {
+      throw new Error("fill should not be called");
+    },
   };
 
   // The mempool keeps returning the same record on every poll.
@@ -267,20 +284,38 @@ test("full-page hash mismatch emits an error naming the configured domain", asyn
   const wrongHashB = ("0x" + "bb".repeat(32)) as Hex;
 
   const records: IntentRecord[] = [
-    { intent: intent1, signature: "0xdeadbeef" as Hex, hash: wrongHashA, status: "pending", createdAt: Math.floor(Date.now() / 1000) },
-    { intent: intent2, signature: "0xdeadbeef" as Hex, hash: wrongHashB, status: "pending", createdAt: Math.floor(Date.now() / 1000) },
+    {
+      intent: intent1,
+      signature: PLACEHOLDER_SIGNATURE as Hex,
+      hash: wrongHashA,
+      status: "pending",
+      createdAt: Math.floor(Date.now() / 1000),
+    },
+    {
+      intent: intent2,
+      signature: PLACEHOLDER_SIGNATURE as Hex,
+      hash: wrongHashB,
+      status: "pending",
+      createdAt: Math.floor(Date.now() / 1000),
+    },
   ];
 
   const errors: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
   const warnings: string[] = [];
   const mockLogger: Logger = {
     info: () => {},
-    warn: (msg) => { warnings.push(msg); },
-    error: (msg, meta) => { errors.push({ msg, meta }); },
+    warn: (msg) => {
+      warnings.push(msg);
+    },
+    error: (msg, meta) => {
+      errors.push({ msg, meta });
+    },
   };
 
   const mockExecutor: Executor = {
-    fill: async () => { throw new Error("fill should not be called"); },
+    fill: async () => {
+      throw new Error("fill should not be called");
+    },
   };
 
   global.fetch = mock.fn(async () => ({
@@ -355,14 +390,22 @@ test("caches invalid signatures to avoid re-verification within the negative TTL
     json: async () => ({ records: [record], nextCursor: undefined }),
   })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, mockLogger, undefined, undefined, mockVerify, testPricingDeps);
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    undefined,
+    mockVerify,
+    testPricingDeps,
+  );
 
   // First tick - should verify and reject
   await solver.tick();
   assert.equal(verifyCallCount, 1, "should verify on first encounter");
   assert.ok(
     warnings.some((w) => w.includes("invalid signature")),
-    "should warn about invalid signature"
+    "should warn about invalid signature",
   );
 
   // Second tick, same (hash, signature) pair - the negative verification
@@ -374,18 +417,18 @@ test("caches invalid signatures to avoid re-verification within the negative TTL
   assert.equal(
     verifyCallCount,
     1,
-    "should not re-verify the same (hash, signature) pair within the negative TTL"
+    "should not re-verify the same (hash, signature) pair within the negative TTL",
   );
   assert.ok(
     warnings.some((w) => w.includes("invalid signature")),
-    "should still warn since the intent hash was not retired to `seen`"
+    "should still warn since the intent hash was not retired to `seen`",
   );
 });
 
 test("corrected resubmission with a valid signature is verified and filled", async () => {
   const intent = buildTestIntent();
-  const badRecord = buildTestRecord(intent); // signature: "0xdeadbeef"
-  const goodSignature = "0xc0ffee00" as Hex;
+  const badRecord = buildTestRecord(intent); // signature: PLACEHOLDER_SIGNATURE
+  const goodSignature = `0x${"cd".repeat(65)}` as Hex;
   const goodRecord: IntentRecord = { ...badRecord, signature: goodSignature };
 
   let verifyCallCount = 0;
@@ -416,7 +459,15 @@ test("corrected resubmission with a valid signature is verified and filled", asy
     json: async () => ({ records: pendingRecords, nextCursor: undefined }),
   })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, mockLogger, undefined, undefined, mockVerify, testPricingDeps);
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    undefined,
+    mockVerify,
+    testPricingDeps,
+  );
 
   // First submission: bad signature, rejected, not filled.
   await solver.tick();
@@ -432,7 +483,7 @@ test("corrected resubmission with a valid signature is verified and filled", asy
   assert.equal(
     verifyCallCount,
     2,
-    "corrected signature must be verified (distinct cache entry from the bad one)"
+    "corrected signature must be verified (distinct cache entry from the bad one)",
   );
   assert.equal(fills.length, 1, "corrected resubmission should be filled");
   assert.equal(fills[0], goodRecord.hash);
@@ -466,7 +517,15 @@ test("negative verification cache entries expire, allowing re-verification", asy
     let fakeNow = originalNow();
     Date.now = () => fakeNow;
 
-    const solver = new Solver(baseConfig, mockExecutor, mockLogger, undefined, undefined, mockVerify, testPricingDeps);
+    const solver = new Solver(
+      baseConfig,
+      mockExecutor,
+      mockLogger,
+      undefined,
+      undefined,
+      mockVerify,
+      testPricingDeps,
+    );
 
     await solver.tick();
     assert.equal(verifyCallCount, 1, "should verify on first encounter");
@@ -483,7 +542,7 @@ test("negative verification cache entries expire, allowing re-verification", asy
     assert.equal(
       verifyCallCount,
       2,
-      "negative cache entry should have expired, triggering re-verification"
+      "negative cache entry should have expired, triggering re-verification",
     );
   } finally {
     Date.now = originalNow;
@@ -493,8 +552,8 @@ test("negative verification cache entries expire, allowing re-verification", asy
 test("two different signatures over the same hash do not share a cache entry", async () => {
   const intent = buildTestIntent();
   const hash = hashIntent(intent, domain);
-  const sigA = "0xaaaaaaaa" as Hex;
-  const sigB = "0xbbbbbbbb" as Hex;
+  const sigA = PLACEHOLDER_SIGNATURE as Hex;
+  const sigB = `0x${"bb".repeat(65)}` as Hex;
 
   const recordA: IntentRecord = {
     intent,
@@ -528,7 +587,15 @@ test("two different signatures over the same hash do not share a cache entry", a
     json: async () => ({ records: pendingRecords, nextCursor: undefined }),
   })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, mockLogger, undefined, undefined, mockVerify, testPricingDeps);
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    undefined,
+    mockVerify,
+    testPricingDeps,
+  );
 
   await solver.tick();
   assert.deepEqual(verifiedSignatures, [sigA], "sigA verified once");
@@ -541,7 +608,7 @@ test("two different signatures over the same hash do not share a cache entry", a
   assert.deepEqual(
     verifiedSignatures,
     [sigA, sigB],
-    "sigB must be independently verified, not served from sigA's cache entry"
+    "sigB must be independently verified, not served from sigA's cache entry",
   );
 });
 
@@ -600,7 +667,15 @@ test("verification cache evicts oldest entries when full", async () => {
     json: async () => ({ records: pendingRecords, nextCursor: undefined }),
   })) as any;
 
-  const solver = new Solver(smallCacheConfig, mockExecutor, mockLogger, undefined, zeroInventory, mockVerify, testPricingDeps);
+  const solver = new Solver(
+    smallCacheConfig,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    zeroInventory,
+    mockVerify,
+    testPricingDeps,
+  );
 
   // Process intent1 and intent2 (fills cache to capacity)
   pendingRecords = [record1];
@@ -623,11 +698,7 @@ test("verification cache evicts oldest entries when full", async () => {
   pendingRecords = [record1];
   await solver.tick();
 
-  assert.equal(
-    verifiedHashes.length,
-    1,
-    "should re-verify intent1 after eviction"
-  );
+  assert.equal(verifiedHashes.length, 1, "should re-verify intent1 after eviction");
   assert.equal(verifiedHashes[0], record1.hash, "re-verified intent1");
 
   // Re-adding intent1 filled the size-2 cache and evicted the current LRU entry
@@ -637,11 +708,7 @@ test("verification cache evicts oldest entries when full", async () => {
   pendingRecords = [record3];
   await solver.tick();
 
-  assert.equal(
-    verifiedHashes.length,
-    0,
-    "intent3 should still be cached (not evicted)"
-  );
+  assert.equal(verifiedHashes.length, 0, "intent3 should still be cached (not evicted)");
 });
 
 // ─── Issue 349: seen-set TTL clamp + terminal-skip honoring ─────────────────
@@ -731,11 +798,7 @@ test("terminal skip survives evictExpired() despite the intent's own deadline be
   await solver.tick();
   await solver.tick();
 
-  assert.equal(
-    skips.length,
-    1,
-    "the terminal skip must be recorded once, not once per tick",
-  );
+  assert.equal(skips.length, 1, "the terminal skip must be recorded once, not once per tick");
 });
 
 // ─── Issue 92: FatalError propagation and graceful drain ────────────────────
@@ -743,13 +806,20 @@ test("terminal skip survives evictExpired() despite the intent's own deadline be
 test("FatalError thrown from tick() rejects start()", async () => {
   const fatal = new FatalError("permanent RPC failure");
 
-  global.fetch = mock.fn(async () => { throw fatal; }) as any;
-
-  const solver = new Solver(baseConfig, { fill: async () => ({ settlementTx: "0x" }) }, {
-    info: () => {},
-    warn: () => {},
-    error: () => {},
-  });
+  const solver = new Solver(
+    baseConfig,
+    { fill: async () => ({ settlementTx: "0x" }) },
+    {
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    },
+  );
+  // The SDK wraps transport errors, so a FatalError is injected at the tick
+  // boundary, which is where start() must observe it.
+  (solver as unknown as { tick: () => Promise<void> }).tick = async () => {
+    throw fatal;
+  };
 
   const err = await solver.start().catch((e) => e);
   assert.strictEqual(err, fatal, "start() should reject with the FatalError instance");
@@ -807,7 +877,7 @@ test("complete flow: hash validation and cached verification", async () => {
   const correctHash = hashIntent(intent, domain);
   const record: IntentRecord = {
     intent,
-    signature: "0xdeadbeef" as Hex,
+    signature: PLACEHOLDER_SIGNATURE as Hex,
     hash: correctHash,
     status: "pending",
     createdAt: Math.floor(Date.now() / 1000),
@@ -840,7 +910,15 @@ test("complete flow: hash validation and cached verification", async () => {
     json: async () => ({ records: [record], nextCursor: undefined }),
   })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, mockLogger, undefined, undefined, mockVerify, testPricingDeps);
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    undefined,
+    mockVerify,
+    testPricingDeps,
+  );
 
   // First tick: verify and fill
   await solver.tick();
@@ -939,12 +1017,24 @@ test("consider: reserves inventory before filling, preventing a second intent fr
   };
 
   const mockLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
-  global.fetch = mock.fn(async () => ({ ok: true, status: 200, json: async () => ({ records: [], nextCursor: undefined }) })) as any;
+  global.fetch = mock.fn(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ records: [], nextCursor: undefined }),
+  })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, mockLogger, undefined, inventory, async () => true, testPricingDeps);
-  const consider = (solver as unknown as { consider(record: IntentRecord): Promise<void> }).consider.bind(
-    solver,
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    inventory,
+    async () => true,
+    testPricingDeps,
   );
+  const consider = (
+    solver as unknown as { consider(record: IntentRecord): Promise<void> }
+  ).consider.bind(solver);
 
   // Start filling intentA; its executor.fill() call blocks on fillGate,
   // holding the reservation open past the point evaluate() re-reads balance.
@@ -981,7 +1071,8 @@ test("consider: releases the reservation when a fill fails, freeing capacity for
   const mockExecutor: Executor = {
     fill: mock.fn(async (signed) => {
       if (signed.intent.nonce === intentA.nonce) {
-        throw new Error("simulated fill failure");
+        // A definite failure (reverted before broadcast) never spent the capital.
+        throw new DefiniteFailureError("simulated revert before broadcast");
       }
       return { settlementTx: "0xfilled" };
     }),
@@ -994,15 +1085,30 @@ test("consider: releases the reservation when a fill fails, freeing capacity for
     error: (msg) => errors.push(msg),
   };
 
-  global.fetch = mock.fn(async () => ({ ok: true, status: 200, json: async () => ({ records: [], nextCursor: undefined }) })) as any;
+  global.fetch = mock.fn(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ records: [], nextCursor: undefined }),
+  })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, mockLogger, undefined, inventory, async () => true, testPricingDeps);
-  const consider = (solver as unknown as { consider(record: IntentRecord): Promise<void> }).consider.bind(
-    solver,
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    inventory,
+    async () => true,
+    testPricingDeps,
   );
+  const consider = (
+    solver as unknown as { consider(record: IntentRecord): Promise<void> }
+  ).consider.bind(solver);
 
   await consider(recordA);
-  assert.ok(errors.some((e) => e.includes("fill failed")), "intentA's fill should have failed");
+  assert.ok(
+    errors.some((e) => e.includes("fill failed")),
+    "intentA's fill should have failed",
+  );
 
   // intentA's failed reservation must be released — intentB can still fill
   // against the same balance.
@@ -1030,7 +1136,9 @@ test("fill records fee outlay breakdown when executor returns fees", async () =>
     }),
   };
 
-  const recorded: Array<Parameters<NonNullable<import("../src/metrics.js").Metrics["recordFees"]>>[0]> = [];
+  const recorded: Array<
+    Parameters<NonNullable<import("../src/metrics.js").Metrics["recordFees"]>>[0]
+  > = [];
   const metrics: import("../src/metrics.js").Metrics = {
     recordFillAttempt: () => {},
     recordFillWon: () => {},
@@ -1038,13 +1146,27 @@ test("fill records fee outlay breakdown when executor returns fees", async () =>
     recordSkip: () => {},
     recordFee: () => {},
     recordFees: (fees) => recorded.push(fees),
-    snapshot: () => ({} as any),
+    snapshot: () => ({}) as any,
   };
 
-  global.fetch = mock.fn(async () => ({ ok: true, status: 200, json: async () => ({ records: [], nextCursor: undefined }) })) as any;
+  global.fetch = mock.fn(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ records: [], nextCursor: undefined }),
+  })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, { info: () => {}, warn: () => {}, error: () => {} }, metrics, inventory, async () => true, testPricingDeps);
-  const consider = (solver as unknown as { consider(record: IntentRecord): Promise<void> }).consider.bind(solver);
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    { info: () => {}, warn: () => {}, error: () => {} },
+    metrics,
+    inventory,
+    async () => true,
+    testPricingDeps,
+  );
+  const consider = (
+    solver as unknown as { consider(record: IntentRecord): Promise<void> }
+  ).consider.bind(solver);
 
   await consider(record);
 
@@ -1084,14 +1206,28 @@ test("issue #727: reservation is held after successful fill until next tick refr
     recordSkip: (reason) => skips.push(reason),
     recordFee: () => {},
     recordFees: () => {},
-    snapshot: () => ({} as any),
+    snapshot: () => ({}) as any,
   };
 
   const mockLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
-  global.fetch = mock.fn(async () => ({ ok: true, status: 200, json: async () => ({ records: [], nextCursor: undefined }) })) as any;
+  global.fetch = mock.fn(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ records: [], nextCursor: undefined }),
+  })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, mockLogger, mockMetrics, inventory, async () => true, testPricingDeps);
-  const consider = (solver as unknown as { consider(record: IntentRecord): Promise<void> }).consider.bind(solver);
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    mockLogger,
+    mockMetrics,
+    inventory,
+    async () => true,
+    testPricingDeps,
+  );
+  const consider = (
+    solver as unknown as { consider(record: IntentRecord): Promise<void> }
+  ).consider.bind(solver);
 
   await consider(recordA);
   assert.ok(fillASettled, "intentA should have been filled");
@@ -1129,13 +1265,30 @@ test("issue #950: a DefiniteFailureError releases the reservation in the same ti
     error: (msg) => errors.push(msg),
   };
 
-  global.fetch = mock.fn(async () => ({ ok: true, status: 200, json: async () => ({ records: [], nextCursor: undefined }) })) as any;
+  global.fetch = mock.fn(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ records: [], nextCursor: undefined }),
+  })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, mockLogger, undefined, inventory, async () => true, testPricingDeps);
-  const consider = (solver as unknown as { consider(record: IntentRecord): Promise<void> }).consider.bind(solver);
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    inventory,
+    async () => true,
+    testPricingDeps,
+  );
+  const consider = (
+    solver as unknown as { consider(record: IntentRecord): Promise<void> }
+  ).consider.bind(solver);
 
   await consider(recordA);
-  assert.ok(errors.some((e) => e.includes("fill failed")), "intentA's fill should have failed");
+  assert.ok(
+    errors.some((e) => e.includes("fill failed")),
+    "intentA's fill should have failed",
+  );
 
   // The definite failure must have released intentA's reservation immediately,
   // so intentB can fill against the same balance without waiting for a refresh.
@@ -1172,14 +1325,28 @@ test("issue #950: a plain Error keeps the reservation held until the next refres
     recordSkip: (reason) => skips.push(reason),
     recordFee: () => {},
     recordFees: () => {},
-    snapshot: () => ({} as any),
+    snapshot: () => ({}) as any,
   };
 
   const mockLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
-  global.fetch = mock.fn(async () => ({ ok: true, status: 200, json: async () => ({ records: [], nextCursor: undefined }) })) as any;
+  global.fetch = mock.fn(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ records: [], nextCursor: undefined }),
+  })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, mockLogger, mockMetrics, inventory, async () => true, testPricingDeps);
-  const consider = (solver as unknown as { consider(record: IntentRecord): Promise<void> }).consider.bind(solver);
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    mockLogger,
+    mockMetrics,
+    inventory,
+    async () => true,
+    testPricingDeps,
+  );
+  const consider = (
+    solver as unknown as { consider(record: IntentRecord): Promise<void> }
+  ).consider.bind(solver);
 
   await consider(recordA);
   assert.equal(
@@ -1210,7 +1377,7 @@ test("issue #726: hash mismatch is logged once and recorded in metrics, not repe
 
   const record: IntentRecord = {
     intent,
-    signature: "0xdeadbeef" as Hex,
+    signature: PLACEHOLDER_SIGNATURE as Hex,
     hash: wrongHash,
     status: "pending",
     createdAt: Math.floor(Date.now() / 1000),
@@ -1231,7 +1398,7 @@ test("issue #726: hash mismatch is logged once and recorded in metrics, not repe
     recordSkip: (reason) => skips.push(reason),
     recordFee: () => {},
     recordFees: () => {},
-    snapshot: () => ({} as any),
+    snapshot: () => ({}) as any,
   };
 
   const mockExecutor: Executor = {
@@ -1289,10 +1456,17 @@ test("issue #725: retryState size stays bounded when intents disappear from memp
     json: async () => ({ records: pendingIntents, nextCursor: undefined }),
   })) as any;
 
-  const solver = new Solver(smallCacheConfig, mockExecutor, mockLogger, undefined, undefined, async () => true);
+  const solver = new Solver(
+    smallCacheConfig,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    undefined,
+    async () => true,
+  );
 
   const intents = Array.from({ length: 8 }, (_, i) =>
-    buildIntent({ ...buildTestIntent(), nonce: String(i) })
+    buildIntent({ ...buildTestIntent(), nonce: String(i) }),
   );
   const records = intents.map((intent) => buildTestRecord(intent));
 
@@ -1307,10 +1481,7 @@ test("issue #725: retryState size stays bounded when intents disappear from memp
   await solver.tick();
 
   const sizeAfter = (solver.readiness as any).retryStateCount || 0;
-  assert.ok(
-    sizeAfter <= 5,
-    `retryState size (${sizeAfter}) should stay within cache limit (5)`,
-  );
+  assert.ok(sizeAfter <= 5, `retryState size (${sizeAfter}) should stay within cache limit (5)`);
 });
 
 test("issue #725: reappearing intent after absence is subject to fresh backoff", async () => {
@@ -1334,7 +1505,15 @@ test("issue #725: reappearing intent after absence is subject to fresh backoff",
     json: async () => ({ records: pendingIntents, nextCursor: undefined }),
   })) as any;
 
-  const solver = new Solver(baseConfig, mockExecutor, mockLogger, undefined, undefined, async () => true);
+  const solver = new Solver(
+    baseConfig,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    undefined,
+    async () => true,
+    testPricingDeps,
+  );
 
   pendingIntents = [record];
   await solver.tick();
@@ -1347,13 +1526,21 @@ test("issue #725: reappearing intent after absence is subject to fresh backoff",
   pendingIntents = [];
   await solver.tick();
 
+  // The retry entry is not evicted within its backoff window, so a reappearing
+  // intent waits for that backoff to elapse before it is retried.
   pendingIntents = [record];
   fillAttempts.length = 0;
-  await solver.tick();
+  const realNow = Date.now;
+  Date.now = () => realNow() + 60_000;
+  try {
+    await solver.tick();
+  } finally {
+    Date.now = realNow;
+  }
   assert.equal(
     fillAttempts.length,
     1,
-    "reappearing intent should be retried immediately after long absence",
+    "reappearing intent should be retried once its backoff has elapsed",
   );
 });
 
@@ -1394,7 +1581,15 @@ test("issue #724: successful fill reports settled status to mempool with configu
     mempoolStatusToken: "test-status-token",
   };
 
-  const solver = new Solver(configWithToken, mockExecutor, mockLogger, undefined, inventory, async () => true, testPricingDeps);
+  const solver = new Solver(
+    configWithToken,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    inventory,
+    async () => true,
+    testPricingDeps,
+  );
 
   pendingIntents = [record];
   await solver.tick();
@@ -1440,7 +1635,15 @@ test("issue #724: mempool outage during status reporting does not fail the fill"
     mempoolStatusToken: "test-status-token",
   };
 
-  const solver = new Solver(configWithToken, mockExecutor, mockLogger, undefined, inventory, async () => true, testPricingDeps);
+  const solver = new Solver(
+    configWithToken,
+    mockExecutor,
+    mockLogger,
+    undefined,
+    inventory,
+    async () => true,
+    testPricingDeps,
+  );
 
   pendingIntents = [record];
   await solver.tick();
@@ -1463,7 +1666,6 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
    *   #547 – retryState must be bounded and pruned for intents that vanish from the mempool
    *   #546 – in-flight reservation must survive a successful fill until the next tick
    */
-
 
   // ---------------------------------------------------------------------------
   // Shared fixtures
@@ -1505,19 +1707,26 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
       sourceAmount: "1000000",
       destAsset: "native",
       minDestAmount: "990000",
-      deadline: Math.floor(Date.now() / 1000) + 600,
+      deadline: Math.floor(Date.now() / 1000) + 3_600,
       nonce: overrides.nonce ?? String(nonceCounter++),
     });
   }
 
   function makeRecord(intent = makeIntent()): IntentRecord {
     const hash = hashIntent(intent, domain);
-    return { intent, signature: "0xdeadbeef" as Hex, hash, status: "pending", createdAt: Math.floor(Date.now() / 1000) };
+    return {
+      intent,
+      signature: PLACEHOLDER_SIGNATURE as Hex,
+      hash,
+      status: "pending",
+      createdAt: Math.floor(Date.now() / 1000),
+    };
   }
 
   function setMempool(records: IntentRecord[]) {
     global.fetch = (async () => ({
-      ok: true, status: 200,
+      ok: true,
+      status: 200,
       json: async () => ({ records, nextCursor: undefined }),
     })) as any;
   }
@@ -1526,11 +1735,16 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
   function makeMutableMempool() {
     let current: IntentRecord[] = [];
     const fetcher = async () => ({
-      ok: true, status: 200,
+      ok: true,
+      status: 200,
       json: async () => ({ records: current, nextCursor: undefined }),
     });
     global.fetch = fetcher as any;
-    return { set: (records: IntentRecord[]) => { current = records; } };
+    return {
+      set: (records: IntentRecord[]) => {
+        current = records;
+      },
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -1556,9 +1770,12 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
     const solver = new Solver(
       // Use MAX_FILL_RETRIES=3, so we need to keep attempts below that.
       { ...baseConfig, retryCacheSize: 100 },
-      executor, silentLogger,
-      undefined, undefined,
-      async () => true, pricingDeps,
+      executor,
+      silentLogger,
+      undefined,
+      undefined,
+      async () => true,
+      pricingDeps,
     );
 
     const retryState = (solver as any).retryState as {
@@ -1600,7 +1817,15 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
     mempool.set([record]);
 
     // First tick: intent fails → added to retryState (attempts=1, nextRetryAt = now+1s).
-    const solver = new Solver(baseConfig, executor, logger, undefined, undefined, async () => true, pricingDeps);
+    const solver = new Solver(
+      baseConfig,
+      executor,
+      logger,
+      undefined,
+      undefined,
+      async () => true,
+      pricingDeps,
+    );
     await solver.tick();
     assert.equal(fillCount, 1, "fill attempted on first tick");
 
@@ -1611,16 +1836,21 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
     };
     assert.equal(retryState.size(), 1, "retryState has one entry after first fill failure");
 
-    // Time-travel past the clamped TTL (MIN_SEEN_TTL_MS = 10 min).
+    // Time-travel past the intent deadline (one hour, so the fill has the
+    // headroom it needs). The retry entry's TTL is that deadline.
     const orig = Date.now;
     try {
-      Date.now = () => orig() + 11 * 60_000;
+      Date.now = () => orig() + 61 * 60_000;
 
       // Second tick: empty mempool, but evictExpired() runs and prunes the entry.
       mempool.set([]);
       await solver.tick();
 
-      assert.equal(retryState.size(), 0, "retryState entry should be pruned by evictExpired() after TTL");
+      assert.equal(
+        retryState.size(),
+        0,
+        "retryState entry should be pruned by evictExpired() after TTL",
+      );
     } finally {
       Date.now = orig;
     }
@@ -1698,7 +1928,8 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
     tracker.holdForRefresh("native", 990_000n);
 
     assert.equal(
-      tracker.reservedFor("native"), 990_000n,
+      tracker.reservedFor("native"),
+      990_000n,
       "capital must still appear reserved right after holdForRefresh (held bucket counts)",
     );
   });
@@ -1724,13 +1955,16 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
   test("#546 InFlightTracker: both reserved and held buckets count toward reservedFor", () => {
     const tracker = new InFlightTracker();
     // Two concurrent fills, one in-flight and one just completed but held.
-    tracker.reserve("native", 500_000n);          // in-flight
-    tracker.reserve("native", 490_000n);          // second in-flight
-    tracker.holdForRefresh("native", 490_000n);   // second fill succeeded, moved to held
+    tracker.reserve("native", 500_000n); // in-flight
+    tracker.reserve("native", 490_000n); // second in-flight
+    tracker.holdForRefresh("native", 490_000n); // second fill succeeded, moved to held
 
     // reserved bucket: 500_000; held bucket: 490_000 → total: 990_000.
-    assert.equal(tracker.reservedFor("native"), 990_000n,
-      "reservedFor must sum both reserved and held buckets");
+    assert.equal(
+      tracker.reservedFor("native"),
+      990_000n,
+      "reservedFor must sum both reserved and held buckets",
+    );
   });
 
   // ---------------------------------------------------------------------------
@@ -1759,9 +1993,13 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
 
     setMempool([]);
     const solver = new Solver(
-      baseConfig, executor, silentLogger,
-      undefined, staleInventory,
-      async () => true, pricingDeps,
+      baseConfig,
+      executor,
+      silentLogger,
+      undefined,
+      staleInventory,
+      async () => true,
+      pricingDeps,
     );
     const consider = (solver as any).consider.bind(solver) as (r: IntentRecord) => Promise<void>;
 
@@ -1774,7 +2012,8 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
     // evaluate() must reject B.
     await consider(recordB);
     assert.equal(
-      fillAttempts.length, 1,
+      fillAttempts.length,
+      1,
       "intentB must be blocked: held reservation prevents double-spend against stale balance",
     );
   });
@@ -1804,9 +2043,13 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
     mempool.set([recordA]);
 
     const solver = new Solver(
-      baseConfig, executor, silentLogger,
-      undefined, staleInventory,
-      async () => true, pricingDeps,
+      baseConfig,
+      executor,
+      silentLogger,
+      undefined,
+      staleInventory,
+      async () => true,
+      pricingDeps,
     );
 
     // Tick 1: A fills, reservation moves to held.
@@ -1845,9 +2088,13 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
 
     setMempool([]);
     const solver = new Solver(
-      baseConfig, executor, silentLogger,
-      undefined, inventory,
-      async () => true, pricingDeps,
+      baseConfig,
+      executor,
+      silentLogger,
+      undefined,
+      inventory,
+      async () => true,
+      pricingDeps,
     );
     const consider = (solver as any).consider.bind(solver) as (r: IntentRecord) => Promise<void>;
 
@@ -1858,7 +2105,8 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
     // B fills in the same tick: A's reservation was released immediately.
     await consider(recordB);
     assert.equal(
-      fillAttempts.length, 2,
+      fillAttempts.length,
+      2,
       "intentB must fill immediately after DefiniteFailureError released A's reservation",
     );
   });
@@ -1887,9 +2135,13 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
     mempool.set([]);
 
     const solver = new Solver(
-      baseConfig, executor, silentLogger,
-      undefined, inventory,
-      async () => true, pricingDeps,
+      baseConfig,
+      executor,
+      silentLogger,
+      undefined,
+      inventory,
+      async () => true,
+      pricingDeps,
     );
     const consider = (solver as any).consider.bind(solver) as (r: IntentRecord) => Promise<void>;
 
@@ -1901,7 +2153,8 @@ describe("Solver in-flight reservation and retry-state bounds (#546, #547)", () 
     // held = 990_000 → net available = 0).
     await consider(recordB);
     assert.equal(
-      fillAttempts.length, 1,
+      fillAttempts.length,
+      1,
       "intentB must be blocked while A's reservation is held (indefinite failure)",
     );
 
@@ -1948,7 +2201,7 @@ describe("Solver tick concurrency (#728)", () => {
       sourceAmount: "1000000",
       destAsset: "native",
       minDestAmount: "990000",
-      deadline: Math.floor(Date.now() / 1000) + 600,
+      deadline: Math.floor(Date.now() / 1000) + 3_600,
     });
   }
 
@@ -1956,7 +2209,7 @@ describe("Solver tick concurrency (#728)", () => {
     const hash = hashIntent(intent, domain);
     return {
       intent,
-      signature: "0xdeadbeef" as Hex,
+      signature: PLACEHOLDER_SIGNATURE as Hex,
       hash,
       status: "pending",
       createdAt: Math.floor(Date.now() / 1000),
@@ -2015,10 +2268,7 @@ describe("Solver tick concurrency (#728)", () => {
 
     releaseFillB();
     await tickPromise;
-    assert.ok(
-      maxConcurrent <= 2,
-      "concurrency should not exceed the configured bound of 2",
-    );
+    assert.ok(maxConcurrent <= 2, "concurrency should not exceed the configured bound of 2");
   });
 
   test("tick: respects fillConcurrency=1 for strictly sequential processing", async () => {
@@ -2063,10 +2313,7 @@ describe("Solver tick concurrency (#728)", () => {
 
     const tickPromise = solver.tick();
     await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.ok(
-      fillOrder.includes(`start:${intentA.nonce}`),
-      "intent A fill should have started",
-    );
+    assert.ok(fillOrder.includes(`start:${intentA.nonce}`), "intent A fill should have started");
     assert.ok(
       !fillOrder.some((e) => e.startsWith("start:") && e.endsWith(intentB.nonce)),
       "intent B fill should not start until A is done",
@@ -2166,11 +2413,15 @@ describe("Solver timeout and retry configuration (#729)", () => {
       json: async () => ({ records: [], nextCursor: undefined }),
     })) as any;
 
-    const solver = new Solver(baseConfig, { fill: async () => ({ settlementTx: "0x" }) }, {
-      info: () => {},
-      warn: () => {},
-      error: () => {},
-    });
+    const solver = new Solver(
+      baseConfig,
+      { fill: async () => ({ settlementTx: "0x" }) },
+      {
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+      },
+    );
 
     // If construction fails due to missing config values, this would throw before tick.
     await solver.tick();
@@ -2193,11 +2444,15 @@ describe("Solver timeout and retry configuration (#729)", () => {
       // maxRetries: 2,
     };
 
-    const solver = new Solver(configWithTimeout, { fill: async () => ({ settlementTx: "0x" }) }, {
-      info: () => {},
-      warn: () => {},
-      error: () => {},
-    });
+    const solver = new Solver(
+      configWithTimeout,
+      { fill: async () => ({ settlementTx: "0x" }) },
+      {
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+      },
+    );
 
     await solver.tick();
     assert.ok(true, "solver with timeout config ticked successfully");
@@ -2220,11 +2475,15 @@ describe("Solver timeout and retry configuration (#729)", () => {
       };
     }) as any;
 
-    const solver = new Solver(baseConfig, { fill: async () => ({ settlementTx: "0x" }) }, {
-      info: () => {},
-      warn: () => {},
-      error: () => {},
-    });
+    const solver = new Solver(
+      baseConfig,
+      { fill: async () => ({ settlementTx: "0x" }) },
+      {
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+      },
+    );
 
     const start = Date.now();
     await solver.tick();
@@ -2242,7 +2501,8 @@ describe("Solver unconfigured-asset terminal skip (#730)", () => {
     PERIHELION_SOLVER_ADDRESS: "0x3333333333333333333333333333333333333333",
     PERIHELION_ESCROW_ADDRESS: "0x2222222222222222222222222222222222222222",
     PERIHELION_SOURCE_CHAIN_ID: "8453",
-    PERIHELION_SUPPORTED_ASSETS: "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    PERIHELION_SUPPORTED_ASSETS:
+      "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
     PERIHELION_MIN_MARGIN_BPS: "10",
   });
 
@@ -2285,11 +2545,7 @@ describe("Solver unconfigured-asset terminal skip (#730)", () => {
       feeEstimator: async () => 0n,
       // No decimalsLookup -> defaultDecimalsLookup used, which throws for 0x addresses
     };
-    const decision = await evaluate(
-      intent(),
-      config,
-      noDecimalsDeps,
-    );
+    const decision = await evaluate(intent(), config, noDecimalsDeps);
     assert.equal(decision.fill, false);
     assert.equal(decision.terminal, true, "unconfigured asset must be terminal");
   });
@@ -2304,7 +2560,7 @@ describe("Solver unconfigured-asset terminal skip (#730)", () => {
     const hash = hashIntent(testIntent, domain);
     const record = {
       intent: testIntent,
-      signature: "0xdeadbeef" as const,
+      signature: PLACEHOLDER_SIGNATURE as const,
       hash,
       status: "pending" as const,
       createdAt: Math.floor(Date.now() / 1000),
@@ -2322,7 +2578,7 @@ describe("Solver unconfigured-asset terminal skip (#730)", () => {
       recordSkip: (reason) => skips.push(reason),
       recordFee: () => {},
       recordFees: () => {},
-      snapshot: () => ({} as any),
+      snapshot: () => ({}) as any,
     };
 
     const mockLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
@@ -2338,7 +2594,15 @@ describe("Solver unconfigured-asset terminal skip (#730)", () => {
       feeEstimator: async () => 0n,
     };
 
-    const solver = new Solver(baseConfig, mockExecutor, mockLogger, mockMetrics, undefined, async () => true, pricingDeps);
+    const solver = new Solver(
+      baseConfig,
+      mockExecutor,
+      mockLogger,
+      mockMetrics,
+      undefined,
+      async () => true,
+      pricingDeps,
+    );
 
     // First tick: should skip the intent and record it
     await solver.tick();

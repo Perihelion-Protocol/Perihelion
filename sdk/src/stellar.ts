@@ -23,7 +23,7 @@ import {
   Keypair,
   Operation,
   SorobanDataBuilder,
-  SorobanRpc,
+  rpc as SorobanRpc,
   StrKey,
   TransactionBuilder,
   nativeToScVal,

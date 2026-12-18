@@ -63,10 +63,7 @@ test("parseIntentRecord rejects a non-address solver field", () => {
 });
 
 test("parseIntentRecord rejects an unknown status", () => {
-  assert.throws(
-    () => parseIntentRecord(validRecord({ status: "vibing" })),
-    MempoolResponseError,
-  );
+  assert.throws(() => parseIntentRecord(validRecord({ status: "vibing" })), MempoolResponseError);
 });
 
 test("parseIntentRecord rejects a malformed signature", () => {
@@ -99,7 +96,7 @@ test("parseIntentRecord accepts a lowercase asset code (issue #524 consistency)"
   // parseIntent uses isStellarAsset, which accepts mixed-case codes; validateIntent
   // now uses the same validator, so both paths must agree on a lowercase code.
   const record = parseIntentRecord(
-    validRecord({ intent: { ...validRecord().intent, destAsset: `usdc:${VALID_ISSUER}` } })
+    validRecord({ intent: { ...validRecord().intent, destAsset: `usdc:${VALID_ISSUER}` } }),
   );
   assert.equal(record.intent.destAsset, `usdc:${VALID_ISSUER}`);
 });
@@ -109,9 +106,9 @@ test("parseIntentRecord rejects an issuer strkey with a corrupted checksum", () 
   assert.throws(
     () =>
       parseIntentRecord(
-        validRecord({ intent: { ...validRecord().intent, destAsset: `USDC:${corruptIssuer}` } })
+        validRecord({ intent: { ...validRecord().intent, destAsset: `USDC:${corruptIssuer}` } }),
       ),
-    MempoolResponseError
+    MempoolResponseError,
   );
 });
 

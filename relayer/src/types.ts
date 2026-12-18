@@ -86,6 +86,11 @@ export interface BridgeMessage {
    * Delivery falls back to a derived id when it is absent.
    */
   readonly guid?: Hex;
+  /**
+   * Cancellation reason code (0 EXPIRED, 1 ADMIN, 2 INVALID) for a
+   * `CancelIntent` message. Absent for other message types.
+   */
+  readonly reason?: number;
 }
 
 /** A {@link BridgeMessage} observed on-chain, awaiting relay to its destination. */

@@ -16,11 +16,7 @@ import type { Hex } from "@perihelion/sdk";
 import { IntentStore } from "../src/store.js";
 import type { IntentStatus, MempoolIntentRecord } from "../src/types.js";
 
-function record(
-  id: string,
-  status: IntentStatus,
-  sourceChainId = 1,
-): MempoolIntentRecord {
+function record(id: string, status: IntentStatus, sourceChainId = 1): MempoolIntentRecord {
   const hash = `0x${id.padStart(64, "0")}` as Hex;
   return {
     hash,

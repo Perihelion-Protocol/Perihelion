@@ -20,6 +20,7 @@ import { request } from "node:http";
 import { Relayer } from "../src/relayer.js";
 import { HealthServer } from "../src/health-server.js";
 import type { Logger, SourceWatcher, DestinationDelivery } from "../src/relayer.js";
+import { loadConfig } from "../src/config.js";
 import { validConfigEnv } from "./fixtures.js";
 
 // ---------------------------------------------------------------------------
@@ -33,10 +34,14 @@ function makeRelayer(pollOverride?: () => Promise<{ messages: never[]; head: num
     poll: pollOverride ?? (async () => ({ messages: [], head: 10 })),
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
-  return new Relayer(validConfigEnv(), watcher, delivery, silent);
+  return new Relayer(loadConfig(validConfigEnv()), watcher, delivery, silent);
 }
 
 /** Find a free port by creating a temporary server. */
@@ -57,7 +62,9 @@ function httpGet(port: number, path: string): Promise<{ status: number; body: st
   return new Promise((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port, path, method: "GET" }, (res) => {
       let body = "";
-      res.on("data", (chunk: Buffer) => { body += chunk.toString(); });
+      res.on("data", (chunk: Buffer) => {
+        body += chunk.toString();
+      });
       res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
     });
     req.on("error", reject);
@@ -72,7 +79,10 @@ function httpGet(port: number, path: string): Promise<{ status: number; body: st
 test("HealthServer /healthz always returns 200", async () => {
   const relayer = makeRelayer();
   const port = await freePort();
-  const server = new HealthServer(relayer, port, silent, { stalenessThresholdMs: 60_000, maxLagBlocks: 500 });
+  const server = new HealthServer(relayer, port, silent, {
+    stalenessThresholdMs: 60_000,
+    maxLagBlocks: 500,
+  });
   await server.start();
 
   try {
@@ -88,7 +98,10 @@ test("HealthServer /healthz always returns 200", async () => {
 test("HealthServer /readyz returns 503 before any tick", async () => {
   const relayer = makeRelayer();
   const port = await freePort();
-  const server = new HealthServer(relayer, port, silent, { stalenessThresholdMs: 5_000, maxLagBlocks: 500 });
+  const server = new HealthServer(relayer, port, silent, {
+    stalenessThresholdMs: 5_000,
+    maxLagBlocks: 500,
+  });
   await server.start();
 
   try {
@@ -176,7 +189,10 @@ test("HealthServer /readyz returns 503 when lag exceeds maxLagBlocks", async () 
 test("HealthServer /metrics returns Prometheus text with expected names", async () => {
   const relayer = makeRelayer();
   const port = await freePort();
-  const server = new HealthServer(relayer, port, silent, { stalenessThresholdMs: 60_000, maxLagBlocks: 500 });
+  const server = new HealthServer(relayer, port, silent, {
+    stalenessThresholdMs: 60_000,
+    maxLagBlocks: 500,
+  });
   await server.start();
 
   try {
@@ -197,7 +213,10 @@ test("HealthServer /metrics returns Prometheus text with expected names", async 
 test("HealthServer /metrics reflects relayer metrics values", async () => {
   const relayer = makeRelayer();
   const port = await freePort();
-  const server = new HealthServer(relayer, port, silent, { stalenessThresholdMs: 60_000, maxLagBlocks: 500 });
+  const server = new HealthServer(relayer, port, silent, {
+    stalenessThresholdMs: 60_000,
+    maxLagBlocks: 500,
+  });
   await server.start();
 
   (relayer.metrics as { delivered: number }).delivered = 7;
@@ -217,7 +236,10 @@ test("HealthServer /metrics reflects relayer metrics values", async () => {
 test("HealthServer unknown path returns 404", async () => {
   const relayer = makeRelayer();
   const port = await freePort();
-  const server = new HealthServer(relayer, port, silent, { stalenessThresholdMs: 60_000, maxLagBlocks: 500 });
+  const server = new HealthServer(relayer, port, silent, {
+    stalenessThresholdMs: 60_000,
+    maxLagBlocks: 500,
+  });
   await server.start();
 
   try {

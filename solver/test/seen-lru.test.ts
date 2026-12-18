@@ -52,7 +52,7 @@ test("SeenLRU: evictExpired() removes all past-deadline entries", () => {
   const seen = new SeenLRU(100);
   seen.add(HASH_A, past(100)); // expired
   seen.add(HASH_B, past(200)); // expired
-  seen.add(HASH_C, future());  // still valid
+  seen.add(HASH_C, future()); // still valid
 
   const evicted = seen.evictExpired();
   assert.equal(evicted, 2, "two expired entries evicted");
@@ -80,8 +80,8 @@ test("SeenLRU: LRU eviction removes oldest entry when at capacity", () => {
 
   assert.equal(seen.size(), 2, "cache stays at maxSize");
   assert.equal(seen.has(HASH_A), false, "oldest (A) was evicted");
-  assert.equal(seen.has(HASH_B), true,  "B still present");
-  assert.equal(seen.has(HASH_C), true,  "C still present");
+  assert.equal(seen.has(HASH_B), true, "B still present");
+  assert.equal(seen.has(HASH_C), true, "C still present");
 });
 
 test("SeenLRU: accessing an entry refreshes its LRU position", () => {
@@ -96,9 +96,9 @@ test("SeenLRU: accessing an entry refreshes its LRU position", () => {
   // Now add C — B should be evicted (it's now the least recently used).
   seen.add(HASH_C, future());
 
-  assert.equal(seen.has(HASH_A), true,  "A still present (refreshed)");
+  assert.equal(seen.has(HASH_A), true, "A still present (refreshed)");
   assert.equal(seen.has(HASH_B), false, "B evicted (least recently used)");
-  assert.equal(seen.has(HASH_C), true,  "C present");
+  assert.equal(seen.has(HASH_C), true, "C present");
 });
 
 test("SeenLRU: size() tracks the current entry count", () => {

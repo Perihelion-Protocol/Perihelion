@@ -219,10 +219,7 @@ export class HealthServer {
     }
     const expected = Buffer.from(this.metricsToken);
     const actual = Buffer.from(token);
-    return (
-      expected.length === actual.length &&
-      timingSafeEqual(expected, actual)
-    );
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
   }
 
   /** Liveness: always 200 while the process is alive. */
@@ -249,9 +246,7 @@ export class HealthServer {
     } else {
       const age = now - r.lastTickAt;
       if (age > this.stalenessThresholdMs) {
-        reasons.push(
-          `last tick was ${age}ms ago (threshold: ${this.stalenessThresholdMs}ms)`,
-        );
+        reasons.push(`last tick was ${age}ms ago (threshold: ${this.stalenessThresholdMs}ms)`);
       }
     }
 

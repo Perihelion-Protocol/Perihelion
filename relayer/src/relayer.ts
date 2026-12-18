@@ -205,7 +205,7 @@ export class Relayer {
    * Only instantiated when both `mempoolUrl` and `mempoolStatusToken` are
    * present in the config.
    */
-  private readonly mempoolClient: PerihelionClient | null;
+  private readonly mempoolClient: Pick<PerihelionClient, "reportStatus"> | null;
 
   /**
    * Construct a directional relayer.
@@ -226,15 +226,17 @@ export class Relayer {
     private readonly deadLetter: DeadLetterStore = new InMemoryDeadLetterStore(),
     private readonly retry: RetryPolicy = DEFAULT_RETRY,
     name = "default",
+    mempoolClient?: Pick<PerihelionClient, "reportStatus">,
   ) {
     this.name = name;
     this.cursor = startBlock;
     this.backoff = new BackoffState(config);
     this.readiness.cursor = startBlock;
     this.mempoolClient =
-      config.mempoolUrl && config.mempoolStatusToken
+      mempoolClient ??
+      (config.mempoolUrl && config.mempoolStatusToken
         ? new PerihelionClient({ mempoolUrl: config.mempoolUrl })
-        : null;
+        : null);
   }
 
   /** Build a directional relayer from an options object. */
@@ -332,8 +334,9 @@ export class Relayer {
 
     // Reorg detection — only when the watcher provides block hashes.
     if (headHash !== undefined && parentHash !== undefined) {
-      const reorgDepth = this.detectReorg(head, headHash, parentHash);
-      if (reorgDepth > 0) {
+      const reorg = this.detectReorg(head, headHash, parentHash);
+      if (reorg !== undefined) {
+        const { depth: reorgDepth, rescanFrom } = reorg;
         const isLocalRollback = head === this.cursor && messages.length > 0;
         if (reorgDepth > this.config.confirmations && !isLocalRollback) {
           this.log.error("DEEP_REORG", {
@@ -349,10 +352,11 @@ export class Relayer {
             reorgDepth,
             prevCursor: this.cursor,
           });
-          // Roll back to the last known-good block and skip processing the
-          // reorged window until the next tick; otherwise the new head's
-          // messages would be treated as valid even though the chain forked.
-          this.cursor = Math.max(this.startBlock, head - reorgDepth);
+          // Roll back to the last common block with the new chain and skip
+          // processing the reorged window until the next tick; otherwise the
+          // new head's messages would be treated as valid even though the
+          // chain forked. The cursor never moves forward on a rollback.
+          this.cursor = Math.max(this.startBlock, Math.min(this.cursor, rescanFrom));
           this.readiness.cursor = this.cursor;
 
           this.recordHeaders(blockHeaders, head, headHash, parentHash);
@@ -582,32 +586,40 @@ export class Relayer {
   // ---------------------------------------------------------------------------
 
   /**
-   * Returns the depth of a detected reorg (0 = no reorg).
-   * A reorg is detected when `parentHash` does not match the hash we recorded
-   * for `head - 1`.
+   * Detects a reorg by comparing the new head's parent hash with the hash
+   * recorded for `head - 1`. Returns `undefined` when the chain is continuous.
+   *
+   * Otherwise walks back through the recorded window to the last block that
+   * still matches (the common ancestor) and returns:
+   *   - `depth`: blocks replaced, counting the head (`head - ancestor`);
+   *   - `rescanFrom`: the first block known to be divergent (`ancestor + 1`).
+   * When the block below the divergence was never recorded, the scan restarts
+   * one block earlier, since that block can no longer be verified.
    */
-  private detectReorg(head: number, _headHash: string, parentHash: string): number {
+  private detectReorg(
+    head: number,
+    _headHash: string,
+    parentHash: string,
+  ): { depth: number; rescanFrom: number } | undefined {
     // Find the record for head-1 in our window.
     const prev = this.blockWindow.find((b) => b.number === head - 1);
-    if (prev === undefined) return 0; // no prior record — cannot detect
+    if (prev === undefined) return undefined; // no prior record — cannot detect
+    if (prev.hash === parentHash) return undefined; // chain is continuous
 
-    if (prev.hash === parentHash) return 0; // chain is continuous
-
-    // The new head's parent hash diverges from the last known-good block.
-    // Walk backward until we find the first common ancestor; that block number
-    // marks the start of the fork relative to the current head.
     let current = prev;
-    let depth = 1;
-    while (current.number > this.startBlock) {
+    for (;;) {
+      if (current.number - 1 < this.startBlock) {
+        return { depth: head - this.startBlock, rescanFrom: this.startBlock };
+      }
       const ancestor = this.blockWindow.find((b) => b.number === current.number - 1);
-      if (ancestor === undefined) break;
+      if (ancestor === undefined) {
+        return { depth: head - (current.number - 1), rescanFrom: current.number - 1 };
+      }
       if (ancestor.hash === current.parentHash) {
-        return head - current.number;
+        return { depth: head - ancestor.number, rescanFrom: ancestor.number + 1 };
       }
       current = ancestor;
-      depth += 1;
     }
-    return depth;
   }
 
   /**

@@ -15,7 +15,12 @@ const DEFAULT_MAX_SIZE = 50_000;
 const DEFAULT_EXPIRY_GRACE_MS = 60_000;
 
 /** Terminal statuses cannot transition to any other status. */
-const TERMINAL_STATUSES: ReadonlySet<IntentStatus> = new Set(["settled", "refunded", "expired", "cancelled"]);
+const TERMINAL_STATUSES: ReadonlySet<IntentStatus> = new Set([
+  "settled",
+  "refunded",
+  "expired",
+  "cancelled",
+]);
 
 /**
  * Deep-freeze a record before it is stored, so a caller holding a reference
@@ -153,7 +158,7 @@ export class IntentStore {
   }
 
   all(status?: IntentStatus): MempoolIntentRecord[] {
-    const hashes = status ? this.byStatus.get(status) ?? new Set<Hex>() : this.records.keys();
+    const hashes = status ? (this.byStatus.get(status) ?? new Set<Hex>()) : this.records.keys();
     const out: MempoolIntentRecord[] = [];
     for (const hash of hashes) {
       const record = this.records.get(hash);
@@ -172,16 +177,12 @@ export class IntentStore {
    * iteration resumes at the record immediately after it. An unknown cursor
    * yields an empty page (the caller has walked past the end).
    */
-  list(opts: {
-    status?: IntentStatus;
-    chainId?: number;
-    cursor?: Hex;
-    limit: number;
-  }): { records: MempoolIntentRecord[]; nextCursor?: Hex } {
+  list(opts: { status?: IntentStatus; chainId?: number; cursor?: Hex; limit: number }): {
+    records: MempoolIntentRecord[];
+    nextCursor?: Hex;
+  } {
     const { status, chainId, cursor, limit } = opts;
-    const hashes = status
-      ? this.byStatus.get(status) ?? new Set<Hex>()
-      : this.records.keys();
+    const hashes = status ? (this.byStatus.get(status) ?? new Set<Hex>()) : this.records.keys();
 
     const page: MempoolIntentRecord[] = [];
     let reached = cursor === undefined;

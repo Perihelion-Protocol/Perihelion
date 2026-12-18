@@ -1,4 +1,9 @@
 // Regression checks for #883: a failing nightly mutation run must be reported.
+//
+// The tracking-issue summary job from #883 was replaced in #1128. A failing
+// stack now fails the workflow run itself, with an ::error:: annotation, so
+// the failure stays visible on the run and in the Actions summary. These
+// checks guard that behaviour.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -9,24 +14,16 @@ const workflow = readFileSync(
   'utf8',
 );
 
-// The summary job is the last job; everything from its header onward is its body.
-const summary = workflow.slice(workflow.indexOf('  mutation-summary:'));
-
-test('summary job is the only job granted issue write access', () => {
-  assert.match(summary, /permissions:\n\s+contents: read\n\s+issues: write/);
-  assert.equal(workflow.split('issues: write').length - 1, 1);
+test('the mutation workflow runs on a nightly schedule', () => {
+  assert.match(workflow, /^on:\n[\s\S]*?schedule:/m);
 });
 
-test('a tracking issue step exists with a stable title', () => {
-  assert.match(summary, /name: Report to tracking issue/);
-  assert.ok(summary.includes('"[MUTATION] Nightly mutation testing is failing"'));
-  assert.ok(summary.includes('gh issue create'));
-  assert.ok(summary.includes('gh issue comment'));
+test('a failing Stryker stack is annotated and fails the run', () => {
+  assert.match(workflow, /::error::Stryker \(sdk\) failed or scored below thresholds\.break/);
+  assert.match(workflow, /::error::Stryker \(relayer \+ solver\) failed or scored below thresholds\.break/);
 });
 
-test('the tracking step runs on scheduled failures and precedes the red-run gate', () => {
-  const step = summary.indexOf('name: Report to tracking issue');
-  const gate = summary.indexOf('name: Fail if any stack failed');
-  assert.ok(step > 0 && gate > step);
-  assert.match(summary, /if: github\.event_name == 'schedule' && contains\(join\(needs\.\*\.result, ' '\), 'failure'\)/);
+test('a broken or incomplete cargo-mutants run is annotated and fails the run', () => {
+  assert.match(workflow, /::error::cargo-mutants did not complete/);
+  assert.match(workflow, /::error::cargo-mutants baseline broken/);
 });

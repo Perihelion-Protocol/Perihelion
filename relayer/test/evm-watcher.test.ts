@@ -17,22 +17,29 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EVMSourceWatcher } from "../src/evm-watcher.js";
 import type { EVMSourceWatcherConfig } from "../src/evm-watcher.js";
-import { encodeAbiParameters, parseAbiParameters, keccak256, toHex, toEventSelector, type Hex } from "viem";
+import {
+  encodeAbiParameters,
+  parseAbiParameters,
+  keccak256,
+  toHex,
+  toEventSelector,
+  type Hex,
+} from "viem";
 
 // ---------------------------------------------------------------------------
 // Test helpers
 // ---------------------------------------------------------------------------
 
 const ESCROW = "0xaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaA";
-const SOLVER  = "0x1111111111111111111111111111111111111111";
-const USER    = "0x2222222222222222222222222222222222222222";
-const ASSET   = "0x3333333333333333333333333333333333333333";
-const INTENT_HASH = "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890ab" as Hex;
+const SOLVER = "0x1111111111111111111111111111111111111111";
+const USER = "0x2222222222222222222222222222222222222222";
+const ASSET = "0x3333333333333333333333333333333333333333";
+const INTENT_HASH = "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890" as Hex;
 
 const DESTINATION = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
-const DEST_ASSET  = "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVV";
-const MIN_DEST    = 990_000n;
-const DEADLINE    = BigInt(Math.floor(Date.now() / 1000) + 600);
+const DEST_ASSET = "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVV";
+const MIN_DEST = 990_000n;
+const DEADLINE = BigInt(Math.floor(Date.now() / 1000) + 600);
 const SOURCE_CHAIN_ID = 8453n;
 
 const BASE_CONFIG: EVMSourceWatcherConfig = {
@@ -78,7 +85,9 @@ function encodeLockCalldata(): Hex {
  */
 function encodeLockedData(): Hex {
   return encodeAbiParameters(
-    parseAbiParameters("address asset, uint256 amount, string destination, string destAsset, uint128 minDestAmount, uint64 deadline"),
+    parseAbiParameters(
+      "address asset, uint256 amount, string destination, string destAsset, uint128 minDestAmount, uint64 deadline",
+    ),
     [ASSET as `0x${string}`, 1_000_000n, DESTINATION, DEST_ASSET, MIN_DEST, DEADLINE],
   );
 }
@@ -97,10 +106,12 @@ function makeLockedLog(overrides: { blockNumber?: bigint; logIndex?: number; txH
     logIndex: overrides.logIndex ?? 0,
     topics: [
       // event signature topic — Locked(bytes32,address,address,address,uint256,string,string,uint128,uint64)
-      keccak256(toHex("Locked(bytes32,address,address,address,uint256,string,string,uint128,uint64)")),
-      INTENT_HASH,   // intentHash (bytes32)
-      pad(SOLVER),   // solver (address padded to 32 bytes)
-      pad(USER),     // user (address padded to 32 bytes)
+      keccak256(
+        toHex("Locked(bytes32,address,address,address,uint256,string,string,uint128,uint64)"),
+      ),
+      INTENT_HASH, // intentHash (bytes32)
+      pad(SOLVER), // solver (address padded to 32 bytes)
+      pad(USER), // user (address padded to 32 bytes)
     ] as [Hex, Hex, Hex, Hex],
     data: encodeLockedData(),
   };
@@ -247,10 +258,7 @@ test("EVMSourceWatcher: rejects logs with insufficient topics", async () => {
   const watcher = new EVMSourceWatcher(BASE_CONFIG);
   (watcher as unknown as { client: unknown }).client = client;
 
-  await assert.rejects(
-    () => watcher.poll(0),
-    /Failed to decode Locked event/,
-  );
+  await assert.rejects(() => watcher.poll(0), /Failed to decode Locked event/);
 });
 
 test("EVMSourceWatcher: rejects when a Locked event cannot be decoded", async () => {
@@ -262,10 +270,7 @@ test("EVMSourceWatcher: rejects when a Locked event cannot be decoded", async ()
   const watcher = new EVMSourceWatcher(BASE_CONFIG);
   (watcher as unknown as { client: unknown }).client = client;
 
-  await assert.rejects(
-    () => watcher.poll(0),
-    /Failed to decode Locked event/,
-  );
+  await assert.rejects(() => watcher.poll(0), /Failed to decode Locked event/);
 });
 
 test("EVMSourceWatcher: bounds concurrent block-header requests", async () => {
@@ -326,15 +331,15 @@ test("Locked event topic hash is correctly derived from ABI", () => {
       type: "event" as const,
       name: "Locked",
       inputs: [
-        { name: "intentHash",    type: "bytes32", indexed: true },
-        { name: "solver",        type: "address", indexed: true },
-        { name: "user",          type: "address", indexed: true },
-        { name: "asset",         type: "address", indexed: false },
-        { name: "amount",        type: "uint256", indexed: false },
-        { name: "destination",   type: "string",  indexed: false },
-        { name: "destAsset",     type: "string",  indexed: false },
+        { name: "intentHash", type: "bytes32", indexed: true },
+        { name: "solver", type: "address", indexed: true },
+        { name: "user", type: "address", indexed: true },
+        { name: "asset", type: "address", indexed: false },
+        { name: "amount", type: "uint256", indexed: false },
+        { name: "destination", type: "string", indexed: false },
+        { name: "destAsset", type: "string", indexed: false },
         { name: "minDestAmount", type: "uint128", indexed: false },
-        { name: "deadline",      type: "uint64",  indexed: false },
+        { name: "deadline", type: "uint64", indexed: false },
       ],
     },
   ] as const;
@@ -343,4 +348,3 @@ test("Locked event topic hash is correctly derived from ABI", () => {
   assert.ok(derivedTopic.startsWith("0x"), "topic should be hex string");
   assert.equal(derivedTopic.length, 66, "topic should be 64 hex chars + 0x prefix");
 });
-

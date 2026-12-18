@@ -16,10 +16,11 @@ import {
 } from "../src/quote.js";
 import { InFlightTracker } from "../src/inventory.js";
 const config = loadConfig({
+  PERIHELION_SOURCE_CHAIN_ID: "8453",
   PERIHELION_SOLVER_ADDRESS: "0x3333333333333333333333333333333333333333",
   PERIHELION_ESCROW_ADDRESS: "0x2222222222222222222222222222222222222222",
-  PERIHELION_SOURCE_CHAIN_ID: "8453",
-  PERIHELION_SUPPORTED_ASSETS: "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+  PERIHELION_SUPPORTED_ASSETS:
+    "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
   PERIHELION_MIN_MARGIN_BPS: "10",
 });
 
@@ -39,9 +40,9 @@ function intent(overrides: Partial<Parameters<typeof buildIntent>[0]> = {}) {
     destination: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
     sourceChainId: 8453,
     sourceAsset: "0x0000000000000000000000000000000000000002",
-    sourceAmount: "1000000",     // 1 USDC (6dp)
+    sourceAmount: "1000000", // 1 USDC (6dp)
     destAsset: "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
-    minDestAmount: "9900000",   // 0.99 USDC (7dp) — leaves ~100_000 margin
+    minDestAmount: "9900000", // 0.99 USDC (7dp) — leaves ~100_000 margin
     // Within the SDK's 7-day max deadline horizon (see sdk validateIntent).
     deadline: Math.floor(Date.now() / 1000) + 3_600,
     ...overrides,
@@ -64,7 +65,11 @@ test("rejects intent for a different chain (terminal)", async () => {
 });
 
 test("rejects unsupported dest asset (terminal)", async () => {
-  const decision = await evaluate(intent({ destAsset: "EURC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN" }), config, usdcDeps);
+  const decision = await evaluate(
+    intent({ destAsset: "EURC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN" }),
+    config,
+    usdcDeps,
+  );
   assert.equal(decision.fill, false);
   assert.equal(decision.terminal, true);
 });
@@ -138,11 +143,7 @@ test("rejects fee-inclusive loss-making intent", async () => {
     ...usdcDeps,
     feeEstimator: async () => 200_000n,
   };
-  const decision = await evaluate(
-    intent({ minDestAmount: "9950000" }),
-    config,
-    highFeeDeps,
-  );
+  const decision = await evaluate(intent({ minDestAmount: "9950000" }), config, highFeeDeps);
   assert.equal(decision.fill, false);
   assert.equal(decision.terminal, false);
 });
@@ -184,7 +185,8 @@ test("evaluate: unknown EVM asset decimals are skipped terminally, not guessed",
 
 // ─── Soroban SEP-41 contract tokens (C…) ─────────────────────────────────────
 
-const SOROBAN_TOKEN = "C" + "A".repeat(55);
+// A well-formed Soroban token contract strkey (56 chars, valid checksum).
+const SOROBAN_TOKEN = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
 const sorobanConfig = {
   ...config,
   supportedDestAssets: [...config.supportedDestAssets, SOROBAN_TOKEN],
@@ -195,20 +197,19 @@ test("evaluate: C… contract token with configured decimals fills", async () =>
     [SOROBAN_TOKEN]: 7,
     "0x0000000000000000000000000000000000000002": 6, // intent() source asset
   });
-  const decision = await evaluate(
-    intent({ destAsset: SOROBAN_TOKEN }),
-    sorobanConfig,
-    { decimalsLookup, priceOracle: async () => RATE_SCALE, feeEstimator: async () => 0n },
-  );
+  const decision = await evaluate(intent({ destAsset: SOROBAN_TOKEN }), sorobanConfig, {
+    decimalsLookup,
+    priceOracle: async () => RATE_SCALE,
+    feeEstimator: async () => 0n,
+  });
   assert.equal(decision.fill, true);
 });
 
 test("evaluate: unconfigured C… contract token is skipped terminally as unsupported_asset", async () => {
-  const decision = await evaluate(
-    intent({ destAsset: SOROBAN_TOKEN }),
-    sorobanConfig,
-    { priceOracle: async () => RATE_SCALE, feeEstimator: async () => 0n },
-  );
+  const decision = await evaluate(intent({ destAsset: SOROBAN_TOKEN }), sorobanConfig, {
+    priceOracle: async () => RATE_SCALE,
+    feeEstimator: async () => 0n,
+  });
   assert.equal(decision.fill, false);
   assert.equal(decision.code, "unsupported_asset");
   assert.equal(decision.terminal, true);
@@ -221,7 +222,11 @@ test("evaluate: implausible profit is rejected by the sanity bound", async () =>
   const decision = await evaluate(
     intent({ sourceAmount: "1000000000000000000", minDestAmount: "9000000" }),
     config,
-    { decimalsLookup: (assetId) => (assetId.startsWith("0x") ? 6 : 7), priceOracle: async () => RATE_SCALE, feeEstimator: async () => 0n },
+    {
+      decimalsLookup: (assetId) => (assetId.startsWith("0x") ? 6 : 7),
+      priceOracle: async () => RATE_SCALE,
+      feeEstimator: async () => 0n,
+    },
   );
   assert.equal(decision.fill, false);
   assert.equal(decision.terminal, false);
@@ -266,19 +271,19 @@ test("7dp → 7dp corridor: Stellar-to-Stellar same decimals", async () => {
 // ─── exact bigint precision (#311) ───────────────────────────────────────────
 
 test("computeProceeds: 1 WETH (18dp) -> 7dp produces an exact value", async () => {
-  const proceeds = await computeProceeds(
-    intent({ sourceAmount: "1000000000000000000" }),
-    { decimalsLookup: (assetId) => (assetId.startsWith("0x") ? 18 : 7), priceOracle: async () => RATE_SCALE },
-  );
+  const proceeds = await computeProceeds(intent({ sourceAmount: "1000000000000000000" }), {
+    decimalsLookup: (assetId) => (assetId.startsWith("0x") ? 18 : 7),
+    priceOracle: async () => RATE_SCALE,
+  });
   assert.equal(proceeds, 10_000_000n);
 });
 
 test("computeProceeds: amount near i128 max does not throw or lose precision", async () => {
   const i128Max = "170141183460469231731687303715884105727";
-  const proceeds = await computeProceeds(
-    intent({ sourceAmount: i128Max }),
-    { decimalsLookup: () => 7, priceOracle: async () => RATE_SCALE },
-  );
+  const proceeds = await computeProceeds(intent({ sourceAmount: i128Max }), {
+    decimalsLookup: () => 7,
+    priceOracle: async () => RATE_SCALE,
+  });
   assert.equal(proceeds, BigInt(i128Max));
 });
 
@@ -297,7 +302,9 @@ test("computeProceeds: monotonic in sourceAmount", async () => {
 
 test("pricing error produces non-terminal skip (transient)", async () => {
   const errorDeps: PricingDeps = {
-    priceOracle: async () => { throw new Error("oracle down"); },
+    priceOracle: async () => {
+      throw new Error("oracle down");
+    },
     decimalsLookup: usdcDeps.decimalsLookup,
   };
   const decision = await evaluate(intent(), config, errorDeps);
@@ -307,7 +314,7 @@ test("pricing error produces non-terminal skip (transient)", async () => {
 });
 
 const SOLVER = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
-const OTHER  = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+const OTHER = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 
 test("isSolverEligible: open intent (zeroAddress)", () => {
   assert.equal(isSolverEligible(zeroAddress, SOLVER), true);
@@ -323,10 +330,7 @@ test("isSolverEligible: reserved for another solver", () => {
 });
 
 test("evaluate: skips intent reserved for another solver", async () => {
-  const decision = await evaluate(
-    intent({ preferredSolver: OTHER }),
-    config,
-  );
+  const decision = await evaluate(intent({ preferredSolver: OTHER }), config);
   assert.equal(decision.fill, false);
   assert.equal(decision.reason, "reserved for another solver");
 });
@@ -399,9 +403,11 @@ test("evaluate: an underfunded solver declines rather than attempting a partial 
 
 test("evaluate: falls back to the configured native fee floors when no estimator is wired", async () => {
   const flooredConfig = loadConfig({
+    PERIHELION_SOURCE_CHAIN_ID: "8453",
     PERIHELION_SOLVER_ADDRESS: "0x3333333333333333333333333333333333333333",
     PERIHELION_ESCROW_ADDRESS: "0x2222222222222222222222222222222222222222",
-    PERIHELION_SUPPORTED_ASSETS: "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    PERIHELION_SUPPORTED_ASSETS:
+      "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
     PERIHELION_MIN_MARGIN_BPS: "10",
     PERIHELION_STELLAR_NATIVE_FEE_FLOOR: "20000000",
   });
@@ -479,13 +485,15 @@ test("evaluate: a corridor with sub-bps margin is reported as non-zero profit (#
   // profitBps = 900 * 10_000 / 10_000_000 = 0.9 bps (sub-bps!)
   // The margin gate should accept this at minMarginBps=0 and report non-zero profit.
   const lowMarginConfig = loadConfig({
+    PERIHELION_SOURCE_CHAIN_ID: "8453",
     PERIHELION_SOLVER_ADDRESS: "0x3333333333333333333333333333333333333333",
     PERIHELION_ESCROW_ADDRESS: "0x2222222222222222222222222222222222222222",
-    PERIHELION_SUPPORTED_ASSETS: "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
-    PERIHELION_MIN_MARGIN_BPS: "0",  // Allow any positive margin
+    PERIHELION_SUPPORTED_ASSETS:
+      "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    PERIHELION_MIN_MARGIN_BPS: "0", // Allow any positive margin
   });
   const decision = await evaluate(
-    intent({ minDestAmount: "9999100" }),  // 0.9 bps margin
+    intent({ minDestAmount: "9999100" }), // 0.9 bps margin
     lowMarginConfig,
     usdcDeps,
   );
@@ -501,26 +509,30 @@ test("evaluate: margin gate boundary test at fractional basis points (#732)", as
   // With minMarginBps=1, this should be accepted (1.5 > 1)
   // With minMarginBps=2, this should be rejected (1.5 < 2)
   const config1bps = loadConfig({
+    PERIHELION_SOURCE_CHAIN_ID: "8453",
     PERIHELION_SOLVER_ADDRESS: "0x3333333333333333333333333333333333333333",
     PERIHELION_ESCROW_ADDRESS: "0x2222222222222222222222222222222222222222",
-    PERIHELION_SUPPORTED_ASSETS: "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    PERIHELION_SUPPORTED_ASSETS:
+      "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
     PERIHELION_MIN_MARGIN_BPS: "1",
   });
   const decision1 = await evaluate(
-    intent({ minDestAmount: "9998500" }),  // 1.5 bps margin
+    intent({ minDestAmount: "9998500" }), // 1.5 bps margin
     config1bps,
     usdcDeps,
   );
   assert.equal(decision1.fill, true, "should accept 1.5 bps with 1 bps minimum");
 
   const config2bps = loadConfig({
+    PERIHELION_SOURCE_CHAIN_ID: "8453",
     PERIHELION_SOLVER_ADDRESS: "0x3333333333333333333333333333333333333333",
     PERIHELION_ESCROW_ADDRESS: "0x2222222222222222222222222222222222222222",
-    PERIHELION_SUPPORTED_ASSETS: "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    PERIHELION_SUPPORTED_ASSETS:
+      "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
     PERIHELION_MIN_MARGIN_BPS: "2",
   });
   const decision2 = await evaluate(
-    intent({ minDestAmount: "9998500" }),  // 1.5 bps margin
+    intent({ minDestAmount: "9998500" }), // 1.5 bps margin
     config2bps,
     usdcDeps,
   );
@@ -531,13 +543,15 @@ test("evaluate: margin gate boundary test at fractional basis points (#732)", as
 test("evaluate: profitBps is computed with sufficient precision for margins < 1 bps (#732)", async () => {
   // A realistic margin of 0.5 bps should compute to a meaningful profitBps, not 0.
   const lowMarginConfig = loadConfig({
+    PERIHELION_SOURCE_CHAIN_ID: "8453",
     PERIHELION_SOLVER_ADDRESS: "0x3333333333333333333333333333333333333333",
     PERIHELION_ESCROW_ADDRESS: "0x2222222222222222222222222222222222222222",
-    PERIHELION_SUPPORTED_ASSETS: "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    PERIHELION_SUPPORTED_ASSETS:
+      "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
     PERIHELION_MIN_MARGIN_BPS: "0",
   });
   const decision = await evaluate(
-    intent({ minDestAmount: "9999500" }),  // 500 units profit on 10_000_000 = 0.5 bps
+    intent({ minDestAmount: "9999500" }), // 500 units profit on 10_000_000 = 0.5 bps
     lowMarginConfig,
     usdcDeps,
   );
@@ -553,10 +567,11 @@ test("evaluate: profitBps is computed with sufficient precision for margins < 1 
 // evaluate: malformed preferredSolver handling (#731)
 describe("evaluate: malformed preferredSolver handling (#731)", () => {
   const config = loadConfig({
+    PERIHELION_SOURCE_CHAIN_ID: "8453",
     PERIHELION_SOLVER_ADDRESS: "0x3333333333333333333333333333333333333333",
     PERIHELION_ESCROW_ADDRESS: "0x2222222222222222222222222222222222222222",
-    PERIHELION_SOURCE_CHAIN_ID: "8453",
-    PERIHELION_SUPPORTED_ASSETS: "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    PERIHELION_SUPPORTED_ASSETS:
+      "native,USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
     PERIHELION_MIN_MARGIN_BPS: "10",
   });
 
@@ -588,11 +603,7 @@ describe("evaluate: malformed preferredSolver handling (#731)", () => {
     // be caught and converted to a terminal skip, not allowed to escape.
     // Build the intent directly to bypass SDK validation of preferredSolver.
     const malformedIntent = { ...intent(), preferredSolver: "not_an_address" };
-    const decision = await evaluate(
-      malformedIntent,
-      config,
-      usdcDeps,
-    );
+    const decision = await evaluate(malformedIntent, config, usdcDeps);
     assert.equal(decision.fill, false);
     assert.equal(decision.terminal, true);
     assert.match(decision.reason, /address|solver/i);
@@ -602,11 +613,7 @@ describe("evaluate: malformed preferredSolver handling (#731)", () => {
     // Regression: ensure that isSolverEligible's call to isAddressEqual is wrapped
     // in error handling so that InvalidAddressError doesn't escape to the caller.
     const malformedIntent = { ...intent(), preferredSolver: "definitely_not_an_address" };
-    const decision = await evaluate(
-      malformedIntent,
-      config,
-      usdcDeps,
-    );
+    const decision = await evaluate(malformedIntent, config, usdcDeps);
     // The test passes if we reach here without an uncaught exception
     assert.ok(!decision.fill, "evaluation should not fill malformed intent");
   });

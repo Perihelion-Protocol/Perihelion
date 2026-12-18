@@ -11,7 +11,7 @@ import {
   nativeToScVal,
   scValToNative,
   xdr,
-  type SorobanRpc,
+  type rpc as SorobanRpc,
   type Transaction,
 } from "@stellar/stellar-sdk";
 import {

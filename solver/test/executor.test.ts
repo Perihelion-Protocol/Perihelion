@@ -19,13 +19,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildIntent, hashIntent, perihelionDomain } from "@perihelion/sdk";
 import type { Hex, SignedIntent } from "@perihelion/sdk";
-import { nativeToScVal, scvU32, scvVoid } from "@stellar/stellar-sdk";
+import { nativeToScVal, xdr } from "@stellar/stellar-sdk";
+
+/** Build a u32 ScVal (stellar-sdk v13 no longer exports the `scvU32` helper). */
+const scvU32 = (value: number) => xdr.ScVal.scvU32(value);
+/** Void ScVal (stellar-sdk v13 no longer exports the `scvVoid` helper). */
+const scvVoid = () => xdr.ScVal.scvVoid();
 import {
+  DefiniteFailureError,
   Executor,
   LockOwnedByOtherError,
   type ExecutorConfig,
   type Logger,
 } from "../src/executor.js";
+import { InFlightTracker } from "../src/inventory.js";
 
 // ─── Wire vector (#946) ───────────────────────────────────────────────────────
 //
@@ -34,15 +41,12 @@ import {
 // `bytes32(uint256(uint160(addr)))`. The escrow's `_decodeFillConfirmed`
 // rejects any other layout with `MalformedPayload`.
 const SOLVER_EVM_ADDRESS = "0x00000000000000000000000000000000000000ff" as const;
-const SOLVER_EVM_WIRE_VECTOR =
-  "0x00000000000000000000000000000000000000000000000000000000000000ff";
+const SOLVER_EVM_WIRE_VECTOR = "0x00000000000000000000000000000000000000000000000000000000000000ff";
 
 // ─── Test fixtures ────────────────────────────────────────────────────────────
 
-const EVM_PRIVATE_KEY =
-  ("0x" + "1".repeat(64)) as Hex; // deterministic: same address every run
-const SOROBAN_SECRET =
-  "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
+const EVM_PRIVATE_KEY = ("0x" + "1".repeat(64)) as Hex; // deterministic: same address every run
+const SOROBAN_SECRET = "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
 const ESCROW_ADDRESS = "0x2222222222222222222222222222222222222222" as const;
 const SETTLEMENT_ID = "C" + "A".repeat(55);
 const STELLAR_NETWORK = "Test SDF Network ; September 2015";
@@ -101,9 +105,9 @@ function makeSignedIntent(): SignedIntent {
 type PrivateExecutor = Executor & {
   checkFillStatus(hash: Hex): Promise<{ filled: boolean; settlementTx?: string }>;
   isSettled(hash: Hex): Promise<boolean>;
-  getLock(hash: Hex): Promise<
-    { user: string; solver: string; released: boolean; refunded: boolean } | undefined
-  >;
+  getLock(
+    hash: Hex,
+  ): Promise<{ user: string; solver: string; released: boolean; refunded: boolean } | undefined>;
   lockOnEvm(signed: SignedIntent): Promise<Hex>;
   waitForRegistration(signed: SignedIntent): Promise<void>;
   fillOnSoroban(signed: SignedIntent, lockTx: Hex): Promise<Hex>;
@@ -132,18 +136,16 @@ test("fill: returns early if intent is already settled", async () => {
     protected override async waitForRegistration(_: SignedIntent): Promise<void> {
       throw new Error("waitForRegistration must not be called when already settled");
     }
-    protected override async fillOnSoroban(
-      _: SignedIntent,
-      __: Hex,
-    ): Promise<Hex> {
+    protected override async fillOnSoroban(_: SignedIntent, __: Hex): Promise<Hex> {
       throw new Error("fillOnSoroban must not be called when already settled");
     }
   }
 
-  const executor = new IdempotentExecutor(
-    BASE_CONFIG,
-    { info: (msg) => logs.push(msg), warn: () => {}, error: () => {} },
-  );
+  const executor = new IdempotentExecutor(BASE_CONFIG, {
+    info: (msg) => logs.push(msg),
+    warn: () => {},
+    error: () => {},
+  });
 
   const result = await executor.fill(signed);
   assert.equal(result.settlementTx, "0xexisting");
@@ -168,10 +170,7 @@ test("fill: calls lockOnEvm, waits for registration, then fillOnSoroban in order
     protected override async waitForRegistration(_: SignedIntent): Promise<void> {
       callOrder.push("wait");
     }
-    protected override async fillOnSoroban(
-      _: SignedIntent,
-      lockTx: Hex,
-    ): Promise<Hex> {
+    protected override async fillOnSoroban(_: SignedIntent, lockTx: Hex): Promise<Hex> {
       assert.equal(lockTx, "0xlockTx", "fillOnSoroban receives the lockTx");
       callOrder.push("fill");
       return "0xstellarTx" as Hex;
@@ -204,10 +203,7 @@ test("fill: propagates lockOnEvm errors to the caller", async () => {
   }
 
   const executor = new FailingLockExecutor(BASE_CONFIG, SILENT_LOGGER);
-  await assert.rejects(
-    () => executor.fill(signed),
-    /EVM RPC unavailable/,
-  );
+  await assert.rejects(() => executor.fill(signed), /EVM RPC unavailable/);
 });
 
 test("fill: propagates fillOnSoroban errors to the caller", async () => {
@@ -227,10 +223,7 @@ test("fill: propagates fillOnSoroban errors to the caller", async () => {
   }
 
   const executor = new FailingSorobanExecutor(BASE_CONFIG, SILENT_LOGGER);
-  await assert.rejects(
-    () => executor.fill(signed),
-    /Soroban simulation failed/,
-  );
+  await assert.rejects(() => executor.fill(signed), /Soroban simulation failed/);
 });
 
 // ─── checkFillStatus ──────────────────────────────────────────────────────────
@@ -321,15 +314,9 @@ test("isSettled: None (scvVoid()) decodes as not registered", () => {
 test("isSettled: native u32 values are classified correctly", () => {
   const decoder = statusDecoder();
   assert.equal(decoder.decodeStatus(nativeToScVal(1, { type: "u32" })), "Filled");
-  assert.equal(
-    decoder.decodeStatus(nativeToScVal(2, { type: "u32" })),
-    "ConfirmationSent",
-  );
+  assert.equal(decoder.decodeStatus(nativeToScVal(2, { type: "u32" })), "ConfirmationSent");
   assert.equal(decoder.decodeStatus(nativeToScVal(0, { type: "u32" })), "Locked");
-  assert.equal(
-    decoder.decodeStatus(nativeToScVal(3, { type: "u32" })),
-    "Cancelled",
-  );
+  assert.equal(decoder.decodeStatus(nativeToScVal(3, { type: "u32" })), "Cancelled");
   assert.equal(decoder.decodeStatus(nativeToScVal(null)), undefined);
 });
 
@@ -406,7 +393,7 @@ test("lockOnEvm: FAILED receipt throws DefiniteFailureError", async () => {
   class FailedReceiptExecutor extends Executor {
     protected override async simulateLock(): Promise<void> {}
     protected override async sendLockTransaction(): Promise<Hex> {
-      return "0xdeadbeef" as Hex;
+      return `0x${"ab".repeat(65)}` as Hex;
     }
     protected override async waitForLockReceipt(): Promise<{ status: string }> {
       return { status: "reverted" };
@@ -550,8 +537,7 @@ test("loadExecutorConfig: returns valid config when all vars are present", async
     PERIHELION_EVM_RPC_URL: "http://localhost:8545",
     PERIHELION_SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org",
     PERIHELION_EVM_PRIVATE_KEY: `0x${"1".repeat(64)}`,
-    PERIHELION_SOROBAN_SECRET_KEY:
-      "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
+    PERIHELION_SOROBAN_SECRET_KEY: "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
     PERIHELION_ESCROW_ADDRESS: ESCROW_ADDRESS,
     PERIHELION_SETTLEMENT_CONTRACT_ID: "0".repeat(64),
     PERIHELION_SOURCE_CHAIN_ID: "8453",
@@ -559,10 +545,7 @@ test("loadExecutorConfig: returns valid config when all vars are present", async
   });
   assert.equal(config.sourceChainId, 8453);
   assert.equal(config.stellarNetwork, STELLAR_NETWORK);
-  assert.equal(
-    config.escrowAddress.toLowerCase(),
-    ESCROW_ADDRESS.toLowerCase(),
-  );
+  assert.equal(config.escrowAddress.toLowerCase(), ESCROW_ADDRESS.toLowerCase());
 });
 
 test("loadExecutorConfig: rejects malformed EVM escrow address", async () => {
@@ -573,8 +556,7 @@ test("loadExecutorConfig: rejects malformed EVM escrow address", async () => {
         PERIHELION_EVM_RPC_URL: "http://localhost:8545",
         PERIHELION_SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org",
         PERIHELION_EVM_PRIVATE_KEY: `0x${"1".repeat(64)}`,
-        PERIHELION_SOROBAN_SECRET_KEY:
-          "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
+        PERIHELION_SOROBAN_SECRET_KEY: "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
         PERIHELION_ESCROW_ADDRESS: "not-an-address",
         PERIHELION_SETTLEMENT_CONTRACT_ID: "0".repeat(64),
         STELLAR_NETWORK: STELLAR_NETWORK,
@@ -591,8 +573,7 @@ test("loadExecutorConfig: rejects EVM private key without 0x prefix", async () =
         PERIHELION_EVM_RPC_URL: "http://localhost:8545",
         PERIHELION_SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org",
         PERIHELION_EVM_PRIVATE_KEY: "1".repeat(64), // missing 0x
-        PERIHELION_SOROBAN_SECRET_KEY:
-          "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
+        PERIHELION_SOROBAN_SECRET_KEY: "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
         PERIHELION_ESCROW_ADDRESS: ESCROW_ADDRESS,
         PERIHELION_SETTLEMENT_CONTRACT_ID: "0".repeat(64),
         STELLAR_NETWORK: STELLAR_NETWORK,
@@ -609,8 +590,7 @@ test("loadExecutorConfig: rejects non-positive source chain id", async () => {
         PERIHELION_EVM_RPC_URL: "http://localhost:8545",
         PERIHELION_SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org",
         PERIHELION_EVM_PRIVATE_KEY: `0x${"1".repeat(64)}`,
-        PERIHELION_SOROBAN_SECRET_KEY:
-          "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
+        PERIHELION_SOROBAN_SECRET_KEY: "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
         PERIHELION_ESCROW_ADDRESS: ESCROW_ADDRESS,
         PERIHELION_SETTLEMENT_CONTRACT_ID: "0".repeat(64),
         STELLAR_NETWORK: STELLAR_NETWORK,
@@ -859,12 +839,11 @@ async function captureFillIntentArgs(
   lockTx: Hex,
   opts: { quote?: bigint; charged?: bigint } = {},
 ): Promise<CapturedArg[]> {
-  const capture = (ex as unknown as {
-    __captureFillIntentArgs?: (o: {
-      quote?: bigint;
-      charged?: bigint;
-    }) => Promise<CapturedArg[]>;
-  }).__captureFillIntentArgs;
+  const capture = (
+    ex as unknown as {
+      __captureFillIntentArgs?: (o: { quote?: bigint; charged?: bigint }) => Promise<CapturedArg[]>;
+    }
+  ).__captureFillIntentArgs;
   assert.ok(capture, "executor must expose __captureFillIntentArgs test seam");
   return capture.call(ex, opts);
 }
@@ -894,8 +873,7 @@ const VALID_EXECUTOR_ENV = {
   PERIHELION_EVM_RPC_URL: "http://localhost:8545",
   PERIHELION_SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org",
   PERIHELION_EVM_PRIVATE_KEY: `0x${"1".repeat(64)}`,
-  PERIHELION_SOROBAN_SECRET_KEY:
-    "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
+  PERIHELION_SOROBAN_SECRET_KEY: "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
   PERIHELION_ESCROW_ADDRESS: ESCROW_ADDRESS,
   PERIHELION_SETTLEMENT_CONTRACT_ID: "0".repeat(64),
   PERIHELION_SOURCE_CHAIN_ID: "8453",
@@ -1033,9 +1011,8 @@ const LOCK_BASE: LockWords = {
 test("getLock: reads released and refunded from positions 6 and 7 of locks()", async () => {
   const exec = expose();
 
-  const refunded = await withEthCallResult(
-    encodeLockWords({ ...LOCK_BASE, refunded: true }),
-    () => exec.getLock(LOCK_HASH),
+  const refunded = await withEthCallResult(encodeLockWords({ ...LOCK_BASE, refunded: true }), () =>
+    exec.getLock(LOCK_HASH),
   );
   assert.deepEqual(refunded, {
     user: LOCK_BASE.user,
@@ -1044,9 +1021,8 @@ test("getLock: reads released and refunded from positions 6 and 7 of locks()", a
     refunded: true,
   });
 
-  const released = await withEthCallResult(
-    encodeLockWords({ ...LOCK_BASE, released: true }),
-    () => exec.getLock(LOCK_HASH),
+  const released = await withEthCallResult(encodeLockWords({ ...LOCK_BASE, released: true }), () =>
+    exec.getLock(LOCK_HASH),
   );
   assert.deepEqual(released, {
     user: LOCK_BASE.user,
@@ -1079,9 +1055,8 @@ test("fill: a lock owned by another solver throws LockOwnedByOtherError with the
   exec.checkFillStatus = async () => ({ filled: false });
 
   const signed = makeSignedIntent();
-  const err = await withEthCallResult(
-    encodeLockWords({ ...LOCK_BASE, solver: otherSolver }),
-    () => exec.fill(signed).then(
+  const err = await withEthCallResult(encodeLockWords({ ...LOCK_BASE, solver: otherSolver }), () =>
+    exec.fill(signed).then(
       () => assert.fail("fill should have thrown"),
       (e: unknown) => e,
     ),

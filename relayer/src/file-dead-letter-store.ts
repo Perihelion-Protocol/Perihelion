@@ -91,12 +91,7 @@ export class HybridDeadLetterStore implements DeadLetterStore {
     this.evictOverflow();
   }
 
-  add(
-    key: MessageKey,
-    pending: PendingMessage,
-    attempts: number,
-    lastError: string,
-  ): void {
+  add(key: MessageKey, pending: PendingMessage, attempts: number, lastError: string): void {
     this.entries.set(messageKeyString(key), {
       key,
       pending,

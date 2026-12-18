@@ -56,7 +56,7 @@ async function main(): Promise<void> {
   // ---------------------------------------------------------------------------
   // EVM -> Stellar leg (Locked -> lz_receive on settlement)
   // ---------------------------------------------------------------------------
-  const evmToStellarCheckpoint = new FileCheckpointStore(config.checkpointFile);
+  const evmToStellarCheckpoint = new FileCheckpointStore(config.checkpointFile, log);
   const evmWatcher = new EVMSourceWatcher({
     rpcUrl: config.evmRpcUrl,
     escrowAddress: config.escrowAddress,
@@ -64,7 +64,11 @@ async function main(): Promise<void> {
     stellarEid: config.stellarEid,
     logger: log,
     // Fallback nonces persist with the checkpoint, so they survive restarts.
-    nonceCounter: checkpointNonceCounter(evmToStellarCheckpoint, config.sourceEid, config.stellarEid),
+    nonceCounter: checkpointNonceCounter(
+      evmToStellarCheckpoint,
+      config.sourceEid,
+      config.stellarEid,
+    ),
   });
 
   const sorobanDelivery = new SorobanDestinationDelivery({
@@ -92,39 +96,51 @@ async function main(): Promise<void> {
   );
 
   // ---------------------------------------------------------------------------
-  // Stellar -> EVM leg (FillConfirmed / CancelIntent -> lzReceive on escrow)
+  // Stellar -> EVM leg (FillConfirmed / CancelIntent -> escrow, via the endpoint)
   // ---------------------------------------------------------------------------
-  const sorobanWatcher = new SorobanSourceWatcher({
-    rpcUrl: config.stellarRpcUrl,
-    networkPassphrase: config.stellarNetwork,
-    settlementContractId: config.settlementContractId,
-    sourceEid: config.stellarEid,
-    destinationEid: config.sourceEid,
-  });
+  let stellarToEvmRelayer: Relayer | undefined;
+  let stellarToEvmDeadLetter: HybridDeadLetterStore | undefined;
+  if (config.returnLeg) {
+    const returnLeg = config.returnLeg;
+    const sorobanWatcher = new SorobanSourceWatcher({
+      rpcUrl: config.stellarRpcUrl,
+      networkPassphrase: config.stellarNetwork,
+      settlementContractId: config.settlementContractId,
+      sourceEid: config.stellarEid,
+      destinationEid: config.sourceEid,
+    });
 
-  const evmDelivery = new EvmDestinationDelivery({
-    rpcUrl: config.evmRpcUrl,
-    escrowAddress: config.escrowAddress,
-    signerSecret: config.signerSecret,
-    sourceEid: config.stellarEid,
-    destinationEid: config.sourceEid,
-    timeoutSeconds: config.txTimeoutSeconds,
-  });
+    const evmDelivery = new EvmDestinationDelivery({
+      rpcUrl: config.evmRpcUrl,
+      privateKey: returnLeg.evmPrivateKey,
+      escrowAddress: config.escrowAddress as `0x${string}`,
+      mockEndpointAddress: returnLeg.endpointAddress,
+      dstEid: config.sourceEid,
+      srcEid: config.stellarEid,
+      srcSender: returnLeg.srcSender,
+    });
 
-  const stellarToEvmCheckpoint = new FileCheckpointStore(config.returnCheckpointFile, log);
+    const stellarToEvmCheckpoint = new FileCheckpointStore(config.returnCheckpointFile, log);
+    stellarToEvmDeadLetter = new HybridDeadLetterStore(config.returnDeadLetterFile, {
+      logger: log,
+    });
+    await stellarToEvmDeadLetter.load();
 
-  const stellarToEvmDeadLetter = new HybridDeadLetterStore(config.returnDeadLetterFile, { logger: log });
-  await stellarToEvmDeadLetter.load();
-
-  const stellarToEvmRelayer = new Relayer(
-    config,
-    sorobanWatcher,
-    evmDelivery,
-    log,
-    0,
-    stellarToEvmCheckpoint,
-    stellarToEvmDeadLetter,
-  );
+    stellarToEvmRelayer = new Relayer(
+      config,
+      sorobanWatcher,
+      evmDelivery,
+      log,
+      0,
+      stellarToEvmCheckpoint,
+      stellarToEvmDeadLetter,
+    );
+  } else {
+    log.warn(
+      "Stellar -> EVM return leg disabled: set PERIHELION_RELAYER_EVM_PRIVATE_KEY, " +
+        "PERIHELION_RELAYER_ENDPOINT_ADDRESS and PERIHELION_RELAYER_SRC_SENDER to enable it",
+    );
+  }
 
   // Health / readiness / metrics HTTP server.
   const healthServer = new HealthServer(evmToStellarRelayer, config.healthPort, log, {
@@ -141,14 +157,18 @@ async function main(): Promise<void> {
     shuttingDown = true;
     log.info("shutting down relayer", { signal });
     evmToStellarRelayer.stop();
-    stellarToEvmRelayer.stop();
+    stellarToEvmRelayer?.stop();
     await healthServer.stop();
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
   try {
-    await Promise.all([evmToStellarRelayer.start(), stellarToEvmRelayer.start()]);
+    await Promise.all(
+      [evmToStellarRelayer, stellarToEvmRelayer]
+        .filter((relayer): relayer is Relayer => relayer !== undefined)
+        .map((relayer) => relayer.start()),
+    );
   } finally {
     log.info("relayer stopped cleanly");
   }

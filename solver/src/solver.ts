@@ -309,9 +309,53 @@ function isUnrecoverableError(err: unknown): boolean {
   return false;
 }
 
+/**
+ * Counting semaphore: at most `limit` tasks run at once; the rest wait in FIFO
+ * order. A released slot is handed straight to the next waiter.
+ */
+class Semaphore {
+  private available: number;
+  private readonly waiters: Array<() => void> = [];
+
+  constructor(limit: number) {
+    this.available = Math.max(1, limit);
+  }
+
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    if (this.available > 0) {
+      this.available -= 1;
+    } else {
+      await new Promise<void>((resolve) => this.waiters.push(resolve));
+    }
+    try {
+      return await task();
+    } finally {
+      const next = this.waiters.shift();
+      if (next) next();
+      else this.available += 1;
+    }
+  }
+}
+
+/** Outcome of planning one intent: either finished, or ready to fill. */
+type FillPlan =
+  | { readonly kind: "done"; readonly mismatch: boolean }
+  | {
+      readonly kind: "fill";
+      readonly record: IntentRecord;
+      readonly decision: Awaited<ReturnType<typeof evaluate>>;
+      readonly reserved: bigint;
+      readonly deadlineMs: number;
+      readonly executor: Executor;
+    };
+
 export class Solver {
   private readonly client: PerihelionClient;
   private consecutiveUnrecoverableFailures = 0;
+  /** Serialises verification, evaluation and inventory reservation across intents. */
+  private readonly decisionGate = new Semaphore(1);
+  /** Bounds how many fills run at once (`fillConcurrency`). */
+  private readonly fillSlots: Semaphore;
 
   /**
    * `seen` tracks hashes whose outcome is terminal (filled, or exhausted
@@ -369,7 +413,7 @@ export class Solver {
 
   constructor(
     private readonly config: SolverConfig,
-    private readonly executor: Executor,
+    private readonly executor: Executor | undefined,
     private readonly log: Logger = console,
     private readonly metrics?: Metrics,
     private readonly inventory?: InventoryProvider,
@@ -384,6 +428,7 @@ export class Solver {
     this.client = new PerihelionClient({ mempoolUrl: config.mempoolUrl });
     this.backoff = new BackoffState(config);
     this.seen = new SeenLRU(config.seenCacheSize ?? 50_000);
+    this.fillSlots = new Semaphore(config.fillConcurrency ?? 1);
     this.verificationCache = new VerificationCache(config.verificationCacheSize ?? 10_000);
     this.retryState = new RetryStateLRU(config.retryCacheSize ?? 10_000);
   }
@@ -502,17 +547,27 @@ export class Solver {
     let pageMismatches = 0;
     let pageConsidered = 0;
 
+    const eligible: IntentRecord[] = [];
+    const queued = new Set<string>();
     for (const record of pending) {
       const { hash } = record;
-      if (this.seen.has(hash)) continue;
+      if (this.seen.has(hash) || queued.has(hash)) continue;
 
       const retry = this.retryState.get(hash);
       if (retry && now < retry.nextRetryAt) continue;
 
-      pageConsidered += 1;
-      const wasMismatch = await this.consider(record);
-      if (wasMismatch) pageMismatches += 1;
+      queued.add(hash);
+      eligible.push(record);
     }
+
+    // Every eligible intent is considered at once. Verification runs
+    // concurrently, planning and inventory reservation are serialised by the
+    // decision gate, and fills are bounded by `fillConcurrency`.
+    const outcomes = await Promise.allSettled(eligible.map((record) => this.consider(record)));
+    const failure = outcomes.find((o): o is PromiseRejectedResult => o.status === "rejected");
+    if (failure) throw failure.reason;
+    pageConsidered = eligible.length;
+    pageMismatches = outcomes.filter((o) => o.status === "fulfilled" && o.value).length;
 
     // If every non-skipped record on this page produced a hash mismatch, the
     // solver's domain is almost certainly misconfigured. Emit one actionable
@@ -535,6 +590,12 @@ export class Solver {
    * mismatch that may indicate a domain misconfiguration), `false` otherwise.
    */
   private async consider(record: IntentRecord): Promise<boolean> {
+    const plan = await this.decisionGate.run(() => this.planIntent(record));
+    if (plan.kind === "done") return plan.mismatch;
+    return this.executeFill(plan);
+  }
+
+  private async planIntent(record: IntentRecord): Promise<FillPlan> {
     const { intent, signature, hash } = record;
 
     // Seen-set TTL, clamped so terminal skips of already-expired intents
@@ -556,7 +617,8 @@ export class Solver {
       // repeated warning.
       this.seen.add(hash, deadlineMs);
       this.retryState.delete(hash);
-      return true;
+      this.metrics?.recordSkip("hash mismatch");
+      return { kind: "done", mismatch: true };
     }
 
     // Check cache first to avoid redundant verification. Keyed on domain +
@@ -576,7 +638,7 @@ export class Solver {
       // fillable. Repeated re-verification of the same bad signature is
       // still bounded by the verification cache's negative-result TTL.
       this.retryState.delete(hash);
-      return false;
+      return { kind: "done", mismatch: false };
     }
 
     const decision = await evaluate(
@@ -631,10 +693,18 @@ export class Solver {
         this.seen.add(hash, deadlineMs);
         this.retryState.delete(hash);
       }
-      return false;
+      return { kind: "done", mismatch: false };
     }
 
     this.consecutiveImplausibleTriggers = 0;
+    // Watch mode has no executor: the decision is logged, never acted on.
+    if (this.executor === undefined) {
+      this.log.info("watch mode: would fill intent", {
+        hash,
+        profitBps: decision.profitBps,
+      });
+      return { kind: "done", mismatch: false };
+    }
     // A retry resumes from the executor's persisted per-intent stage: if a
     // previous attempt already locked on the EVM escrow, `fill` skips the lock
     // and proceeds straight to the registration wait / Soroban leg instead of
@@ -648,16 +718,24 @@ export class Solver {
     this.metrics?.recordFillAttempt(intent.destAsset);
     const reserved = BigInt(intent.minDestAmount);
     this.inFlight.reserve(intent.destAsset, reserved);
+    return { kind: "fill", record, decision, reserved, deadlineMs, executor: this.executor };
+  }
+
+  private async executeFill(plan: Extract<FillPlan, { kind: "fill" }>): Promise<boolean> {
+    const { record, decision, reserved, deadlineMs, executor } = plan;
+    const { intent, hash } = record;
+
     let fillSucceeded = false;
     let caughtErr: unknown = undefined;
     try {
-      const settlement = await this.executor.fill(record);
+      const settlement = await this.fillSlots.run(() => executor.fill(record));
       const { settlementTx } = settlement;
       fillSucceeded = true;
       this.log.info("filled", { hash, settlementTx });
       const profitUnits =
         decision.estimatedProfitSmallestUnits ??
-        (BigInt(intent.minDestAmount) * BigInt(decision.profitBps ?? 0)) / 10_000n;
+        (BigInt(intent.minDestAmount) * BigInt(Math.round((decision.profitBps ?? 0) * 100))) /
+          1_000_000n;
       this.metrics?.recordFillWon(
         intent.destAsset,
         profitUnits,
@@ -782,7 +860,7 @@ export class Solver {
         attempts,
         // The executor resumes from its persisted stage; surface it so
         // operators can see where the intent is stalling.
-        stage: this.executor.stage?.(hash) ?? "unknown",
+        stage: this.executor?.stage?.(hash as Hex) ?? "unknown",
       });
       this.retryState.set(
         hash,

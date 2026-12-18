@@ -39,7 +39,9 @@ export function bearerTokenMatches(presented: string | undefined, expectedToken:
  * move them is rejected with 409.
  */
 const ALLOWED_TRANSITIONS: Partial<Record<IntentStatus, ReadonlySet<IntentStatus>>> = {
-  pending: new Set<IntentStatus>(["filled", "settled", "refunded", "expired"]),
+  // `cancelled`: the user revoked the intent on the source chain before any
+  // solver locked it (docs/api/mempool-api.yaml, #1053).
+  pending: new Set<IntentStatus>(["filled", "settled", "refunded", "expired", "cancelled"]),
   filled: new Set<IntentStatus>(["settled", "refunded"]),
 };
 

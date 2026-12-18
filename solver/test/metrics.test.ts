@@ -33,11 +33,8 @@ test("recordFillWon increments fillsWon and computes profit", () => {
 test("realized profit accumulates over multiple fills", () => {
   const m = new SolverMetrics();
   m.recordFillWon(ASSET, 10_000_000n, 100); // 100_000
-  m.recordFillWon(ASSET, 5_000_000n, 200);  // 100_000
-  assert.equal(
-    m.snapshot().corridors[ASSET]?.realizedProfitSmallestUnits,
-    200_000n,
-  );
+  m.recordFillWon(ASSET, 5_000_000n, 200); // 100_000
+  assert.equal(m.snapshot().corridors[ASSET]?.realizedProfitSmallestUnits, 200_000n);
 });
 
 test("recordFillLost increments fillsLost", () => {

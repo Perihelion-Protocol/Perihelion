@@ -9,12 +9,10 @@
  */
 
 /** A well-formed Stellar `S…` strkey with a valid checksum, encoded from 32 fixed 0x42 bytes (test only, holds no funds). */
-export const VALID_SIGNER_SECRET =
-  "SBBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEE5BQ";
+export const VALID_SIGNER_SECRET = "SBBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEE5BQ";
 
 export const VALID_ESCROW = "0xaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaA";
-export const VALID_CONTRACT =
-  "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4";
+export const VALID_CONTRACT = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4";
 
 /**
  * The complete set of environment variables `loadConfig` requires.

@@ -2,11 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  DEPLOYMENTS,
-  getEscrowAddress,
-  tryGetEscrowAddress,
-} from "../src/deployments.js";
+import { DEPLOYMENTS, getEscrowAddress, tryGetEscrowAddress } from "../src/deployments.js";
 import { PerihelionError, PerihelionUndeployedChainError } from "../src/errors.js";
 
 test("DEPLOYMENTS", async (t) => {
@@ -31,7 +27,7 @@ test("getEscrowAddress", async (t) => {
         assert.match(err.message, /Chain 8453 is not deployed/);
         assert.match(err.message, /docs\/deployment.md/);
         return true;
-      }
+      },
     );
   });
 
@@ -43,7 +39,7 @@ test("getEscrowAddress", async (t) => {
         assert(err instanceof PerihelionUndeployedChainError);
         assert.equal(err.chainId, 1);
         return true;
-      }
+      },
     );
   });
 
@@ -54,7 +50,7 @@ test("getEscrowAddress", async (t) => {
         assert(err instanceof Error);
         assert.match(err.message, /Chain 42161/);
         return true;
-      }
+      },
     );
   });
 
@@ -66,7 +62,7 @@ test("getEscrowAddress", async (t) => {
         assert.equal(err.name, "PerihelionUndeployedChainError");
         assert.match(err.message, /Chain 1/);
         return true;
-      }
+      },
     );
   });
 
@@ -77,7 +73,7 @@ test("getEscrowAddress", async (t) => {
         assert(err instanceof PerihelionUndeployedChainError);
         assert.equal(err.name, "PerihelionUndeployedChainError");
         return true;
-      }
+      },
     );
   });
 
@@ -88,7 +84,7 @@ test("getEscrowAddress", async (t) => {
         assert(err instanceof PerihelionUndeployedChainError);
         assert.equal(err.name, "PerihelionUndeployedChainError");
         return true;
-      }
+      },
     );
   });
 });
@@ -113,16 +109,13 @@ test("tryGetEscrowAddress", async (t) => {
 });
 
 test("integration: getEscrowAddress vs tryGetEscrowAddress", async (t) => {
-  await t.test(
-    "getEscrowAddress throws while tryGetEscrowAddress returns undefined",
-    () => {
-      const chainId = 8453;
-      // getEscrowAddress throws
-      assert.throws(() => getEscrowAddress(chainId));
-      // tryGetEscrowAddress returns undefined
-      assert.equal(tryGetEscrowAddress(chainId), undefined);
-    }
-  );
+  await t.test("getEscrowAddress throws while tryGetEscrowAddress returns undefined", () => {
+    const chainId = 8453;
+    // getEscrowAddress throws
+    assert.throws(() => getEscrowAddress(chainId));
+    // tryGetEscrowAddress returns undefined
+    assert.equal(tryGetEscrowAddress(chainId), undefined);
+  });
 
   await t.test("error message guides user to docs", () => {
     assert.throws(
@@ -131,7 +124,7 @@ test("integration: getEscrowAddress vs tryGetEscrowAddress", async (t) => {
         assert(err instanceof Error);
         assert.match(err.message, /docs\/deployment\.md/);
         return true;
-      }
+      },
     );
   });
 });

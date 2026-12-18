@@ -4,7 +4,6 @@
 import { readFile } from "node:fs/promises";
 import type { Logger } from "@perihelion/node-common";
 import type { CheckpointStore } from "./checkpoint.js";
-import { nonceKey } from "./checkpoint.js";
 import { quarantineCorruptFile, writeFileDurably } from "./durable-file.js";
 
 /** On-disk shape: the scan cursor plus the last nonce emitted per path. */
@@ -26,7 +25,10 @@ function pathKey(srcEid: number, dstEid: number): string {
 export class FileCheckpointStore implements CheckpointStore {
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly path: string) {}
+  constructor(
+    private readonly path: string,
+    private readonly log?: Logger,
+  ) {}
 
   async load(): Promise<number | undefined> {
     return (await this.readState()).cursor;
@@ -66,7 +68,15 @@ export class FileCheckpointStore implements CheckpointStore {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return { nonces: {} };
       throw err;
     }
-    const parsed = JSON.parse(raw) as { cursor?: unknown; nonces?: unknown };
+    let parsed: { cursor?: unknown; nonces?: unknown };
+    try {
+      parsed = JSON.parse(raw) as { cursor?: unknown; nonces?: unknown };
+    } catch (err) {
+      // A corrupt checkpoint must not crash the relayer on every restart. The
+      // bytes are kept aside for inspection and the store starts empty.
+      await quarantineCorruptFile(this.path, (err as Error).message, this.log);
+      return { nonces: {} };
+    }
     const nonces: Record<string, number> = {};
     if (parsed.nonces && typeof parsed.nonces === "object") {
       for (const [key, value] of Object.entries(parsed.nonces)) {
@@ -80,10 +90,7 @@ export class FileCheckpointStore implements CheckpointStore {
   }
 
   private async writeState(state: CheckpointState): Promise<void> {
-    await mkdir(dirname(this.path), { recursive: true });
-    // Write to a temp file and rename so a crash mid-write can't corrupt the checkpoint.
-    const tmpPath = `${this.path}.tmp`;
-    await writeFile(tmpPath, JSON.stringify(state), "utf8");
-    await rename(tmpPath, this.path);
+    // Temp file + fsync + rename, so a crash mid-write cannot corrupt the checkpoint.
+    await writeFileDurably(this.path, JSON.stringify(state));
   }
 }

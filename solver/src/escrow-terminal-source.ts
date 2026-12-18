@@ -10,8 +10,8 @@ import { ESCROW_ABI } from "@perihelion/sdk";
 
 import type { EscrowTerminalSource, TerminalEvent, TerminalEventKind } from "./released-watcher.js";
 
-const TERMINAL_EVENTS = (["Released", "Refunded", "RefundedLocalTimeout"] as const).map(
-  (name) => getAbiItem({ abi: ESCROW_ABI, name }),
+const TERMINAL_EVENTS = (["Released", "Refunded", "RefundedLocalTimeout"] as const).map((name) =>
+  getAbiItem({ abi: ESCROW_ABI, name }),
 );
 
 export class ViemTerminalEventSource implements EscrowTerminalSource {
@@ -33,16 +33,24 @@ export class ViemTerminalEventSource implements EscrowTerminalSource {
   }
 
   async getTerminalEvents(fromBlock: number, toBlock: number): Promise<TerminalEvent[]> {
-    const logs = await this.client.getLogs({
+    // The decoded-log type from viem's union of event ABIs does not narrow the
+    // fields used here, so the result is read through this explicit shape.
+    const logs = (await this.client.getLogs({
       address: this.escrowAddress,
       events: TERMINAL_EVENTS,
       fromBlock: BigInt(fromBlock),
       toBlock: BigInt(toBlock),
-    });
+    })) as unknown as Array<{
+      eventName: string;
+      args: { intentHash: Hex };
+      blockNumber: bigint | null;
+      transactionHash: Hex | null;
+      logIndex: number | null;
+    }>;
 
     const events: TerminalEvent[] = logs.map((log) => ({
       kind: log.eventName as TerminalEventKind,
-      intentHash: (log.args as { intentHash: Hex }).intentHash,
+      intentHash: log.args.intentHash,
       blockNumber: Number(log.blockNumber ?? 0n),
       transactionHash: log.transactionHash ?? "0x",
       logIndex: log.logIndex ?? 0,
