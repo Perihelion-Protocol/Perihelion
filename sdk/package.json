@@ -38,7 +38,7 @@
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^13.0.0",
-    "viem": "^2.55.8"
+    "viem": "^2.58.13"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",
