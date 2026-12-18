@@ -441,7 +441,7 @@ test("evaluate: native check is skipped when the provider cannot report native b
 test("evaluate: skips terminally when the recipient lacks a trustline for a classic asset", async () => {
   const decision = await evaluate(intent(), config, {
     ...fixedInventory(100_000_000n),
-    trustlineCheck: async () => ({ ok: false, reason: "missing trustline for USDC:GA5Z…" }),
+    recipientReadiness: async () => ({ ready: false, reason: "missing trustline for USDC:GA5Z…" }),
   });
   assert.equal(decision.fill, false);
   assert.equal(decision.terminal, true);
@@ -449,14 +449,10 @@ test("evaluate: skips terminally when the recipient lacks a trustline for a clas
 });
 
 test("evaluate: skips terminally when the recipient account does not exist for native", async () => {
-  const decision = await evaluate(
-    intent({ destAsset: "native" }),
-    config,
-    {
-      ...fixedInventory(100_000_000n),
-      trustlineCheck: async () => ({ ok: false, reason: "recipient account does not exist" }),
-    },
-  );
+  const decision = await evaluate(intent({ destAsset: "native" }), config, {
+    ...fixedInventory(100_000_000n),
+    recipientReadiness: async () => ({ ready: false, reason: "recipient account does not exist" }),
+  });
   assert.equal(decision.fill, false);
   assert.equal(decision.terminal, true);
   assert.match(decision.reason, /does not exist/);
@@ -465,13 +461,13 @@ test("evaluate: skips terminally when the recipient account does not exist for n
 test("evaluate: fills when the recipient holds the required trustline", async () => {
   const decision = await evaluate(intent(), config, {
     ...fixedInventory(100_000_000n),
-    trustlineCheck: async () => ({ ok: true }),
+    recipientReadiness: async () => ({ ready: true }),
   });
   assert.equal(decision.fill, true);
 });
 
 test("evaluate: trustline check is skipped when no checker is wired", async () => {
-  // No trustlineCheck -> behaviour is unchanged from before #1119.
+  // No recipientReadiness -> behaviour is unchanged from before #1119.
   const decision = await evaluate(intent(), config, fixedInventory(100_000_000n));
   assert.equal(decision.fill, true);
 });

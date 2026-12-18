@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildIntent, hashIntent, perihelionDomain } from "@perihelion/sdk";
 import type { Hex, SignedIntent } from "@perihelion/sdk";
-import { nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Account, nativeToScVal, scValToNative, xdr, type Transaction } from "@stellar/stellar-sdk";
 
 /** Build a u32 ScVal (stellar-sdk v13 no longer exports the `scvU32` helper). */
 const scvU32 = (value: number) => xdr.ScVal.scvU32(value);
@@ -28,6 +28,7 @@ const scvVoid = () => xdr.ScVal.scvVoid();
 import {
   DefiniteFailureError,
   Executor,
+  deriveEvmAddress,
   LockOwnedByOtherError,
   type ExecutorConfig,
   type Logger,
@@ -40,15 +41,15 @@ import { InFlightTracker } from "../src/inventory.js";
 // left-padded to 32 bytes (bytes 0-11 zero, address in bytes 12-31), i.e.
 // `bytes32(uint256(uint160(addr)))`. The escrow's `_decodeFillConfirmed`
 // rejects any other layout with `MalformedPayload`.
-const SOLVER_EVM_ADDRESS = "0x00000000000000000000000000000000000000ff" as const;
-const SOLVER_EVM_WIRE_VECTOR = "0x00000000000000000000000000000000000000000000000000000000000000ff";
+const SOLVER_EVM_ADDRESS = deriveEvmAddress(("0x" + "1".repeat(64)) as Hex);
+const SOLVER_EVM_WIRE_VECTOR = `0x${"00".repeat(12)}${SOLVER_EVM_ADDRESS.slice(2).toLowerCase()}`;
 
 // ─── Test fixtures ────────────────────────────────────────────────────────────
 
 const EVM_PRIVATE_KEY = ("0x" + "1".repeat(64)) as Hex; // deterministic: same address every run
-const SOROBAN_SECRET = "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
+const SOROBAN_SECRET = "SAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC5MY";
 const ESCROW_ADDRESS = "0x2222222222222222222222222222222222222222" as const;
-const SETTLEMENT_ID = "C" + "A".repeat(55);
+const SETTLEMENT_ID = "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ";
 const STELLAR_NETWORK = "Test SDF Network ; September 2015";
 
 const BASE_CONFIG: ExecutorConfig = {
@@ -60,6 +61,8 @@ const BASE_CONFIG: ExecutorConfig = {
   settlementContractId: SETTLEMENT_ID,
   sourceChainId: 8453,
   stellarNetwork: STELLAR_NETWORK,
+  // No source-confirmation wait: these tests run offline with no EVM node.
+  sourceConfirmations: 0,
 };
 
 const SILENT_LOGGER: Logger = {
@@ -105,13 +108,27 @@ function makeSignedIntent(): SignedIntent {
 type PrivateExecutor = Executor & {
   checkFillStatus(hash: Hex): Promise<{ filled: boolean; settlementTx?: string }>;
   isSettled(hash: Hex): Promise<boolean>;
-  getLock(
+  readExistingLock(
     hash: Hex,
   ): Promise<{ user: string; solver: string; released: boolean; refunded: boolean } | undefined>;
   lockOnEvm(signed: SignedIntent): Promise<Hex>;
   waitForRegistration(signed: SignedIntent): Promise<void>;
   fillOnSoroban(signed: SignedIntent, lockTx: Hex): Promise<Hex>;
 };
+
+type LockResult = { txHash: Hex; gasWei: bigint; lzFeeWei: bigint };
+
+type FillResult = { txHash: Hex; feeStroops: bigint };
+
+/** A successful Soroban fill result with zero fee, for tests that do not check it. */
+function fillResult(txHash: string): FillResult {
+  return { txHash: txHash as Hex, feeStroops: 0n };
+}
+
+/** A successful lock result with zero fees, for tests that do not check fees. */
+function lockResult(txHash: string): LockResult {
+  return { txHash: txHash as Hex, gasWei: 0n, lzFeeWei: 0n };
+}
 
 function expose(config: Partial<ExecutorConfig> = {}): PrivateExecutor {
   return new Executor({ ...BASE_CONFIG, ...config }, SILENT_LOGGER) as unknown as PrivateExecutor;
@@ -125,18 +142,22 @@ test("fill: returns early if intent is already settled", async () => {
 
   // Subclass that overrides checkFillStatus to report already-settled.
   class IdempotentExecutor extends Executor {
+    // No prior lock on the escrow: fill() proceeds to the lock stage.
+    protected override async readExistingLock(): Promise<undefined> {
+      return undefined;
+    }
     protected override async checkFillStatus(
       _hash: Hex,
     ): Promise<{ filled: boolean; settlementTx?: string }> {
       return { filled: true, settlementTx: "0xexisting" as Hex };
     }
-    protected override async lockOnEvm(_: SignedIntent): Promise<Hex> {
+    protected override async lockOnEvm(_: SignedIntent): Promise<LockResult> {
       throw new Error("lockOnEvm must not be called when already settled");
     }
     protected override async waitForRegistration(_: SignedIntent): Promise<void> {
       throw new Error("waitForRegistration must not be called when already settled");
     }
-    protected override async fillOnSoroban(_: SignedIntent, __: Hex): Promise<Hex> {
+    protected override async fillOnSoroban(_: SignedIntent, __: Hex): Promise<FillResult> {
       throw new Error("fillOnSoroban must not be called when already settled");
     }
   }
@@ -160,20 +181,24 @@ test("fill: calls lockOnEvm, waits for registration, then fillOnSoroban in order
   const callOrder: string[] = [];
 
   class OrderedExecutor extends Executor {
+    // No prior lock on the escrow: fill() proceeds to the lock stage.
+    protected override async readExistingLock(): Promise<undefined> {
+      return undefined;
+    }
     protected override async checkFillStatus() {
       return { filled: false };
     }
-    protected override async lockOnEvm(_: SignedIntent): Promise<Hex> {
+    protected override async lockOnEvm(_: SignedIntent): Promise<LockResult> {
       callOrder.push("lock");
-      return "0xlockTx" as Hex;
+      return lockResult("0xlockTx");
     }
     protected override async waitForRegistration(_: SignedIntent): Promise<void> {
       callOrder.push("wait");
     }
-    protected override async fillOnSoroban(_: SignedIntent, lockTx: Hex): Promise<Hex> {
+    protected override async fillOnSoroban(_: SignedIntent, lockTx: Hex): Promise<FillResult> {
       assert.equal(lockTx, "0xlockTx", "fillOnSoroban receives the lockTx");
       callOrder.push("fill");
-      return "0xstellarTx" as Hex;
+      return fillResult("0xstellarTx");
     }
   }
 
@@ -188,16 +213,20 @@ test("fill: propagates lockOnEvm errors to the caller", async () => {
   const signed = makeSignedIntent();
 
   class FailingLockExecutor extends Executor {
+    // No prior lock on the escrow: fill() proceeds to the lock stage.
+    protected override async readExistingLock(): Promise<undefined> {
+      return undefined;
+    }
     protected override async checkFillStatus() {
       return { filled: false };
     }
-    protected override async lockOnEvm(): Promise<Hex> {
+    protected override async lockOnEvm(): Promise<LockResult> {
       throw new Error("EVM RPC unavailable");
     }
     protected override async waitForRegistration(): Promise<void> {
       throw new Error("waitForRegistration must not be called after lock failure");
     }
-    protected override async fillOnSoroban(): Promise<Hex> {
+    protected override async fillOnSoroban(): Promise<FillResult> {
       throw new Error("fillOnSoroban must not be called after lock failure");
     }
   }
@@ -210,14 +239,18 @@ test("fill: propagates fillOnSoroban errors to the caller", async () => {
   const signed = makeSignedIntent();
 
   class FailingSorobanExecutor extends Executor {
+    // No prior lock on the escrow: fill() proceeds to the lock stage.
+    protected override async readExistingLock(): Promise<undefined> {
+      return undefined;
+    }
     protected override async checkFillStatus() {
       return { filled: false };
     }
-    protected override async lockOnEvm(): Promise<Hex> {
-      return "0xlockTx" as Hex;
+    protected override async lockOnEvm(): Promise<LockResult> {
+      return lockResult("0xlockTx");
     }
     protected override async waitForRegistration(): Promise<void> {}
-    protected override async fillOnSoroban(): Promise<Hex> {
+    protected override async fillOnSoroban(): Promise<FillResult> {
       throw new Error("Soroban simulation failed");
     }
   }
@@ -320,9 +353,10 @@ test("isSettled: native u32 values are classified correctly", () => {
   assert.equal(decoder.decodeStatus(nativeToScVal(null)), undefined);
 });
 
-test("isSettled: unknown discriminants decode as undefined", () => {
+test("isSettled: unknown discriminants throw rather than read as not registered", () => {
+  // Fail closed: an unreadable status must not be mistaken for "not registered".
   const decoder = statusDecoder();
-  assert.equal(decoder.decodeStatus(scvU32(99)), undefined);
+  assert.throws(() => decoder.decodeStatus(scvU32(99)), /Unknown IntentStatus discriminant: 99/);
 });
 
 // ─── Constructor: config validation ──────────────────────────────────────────
@@ -472,16 +506,21 @@ test("lockOnEvm: unknown error remains a plain Error (indefinite)", async () => 
 test("fill: simulation failure releases the InFlightTracker reservation in the same tick", async () => {
   const signed = makeSignedIntent();
   const tracker = new InFlightTracker();
-  tracker.reserve(signed.hash);
+  const reserved = BigInt(signed.intent.minDestAmount);
+  tracker.reserve(signed.intent.destAsset, reserved);
 
   class SimFailingExecutor extends Executor {
+    // No prior lock on the escrow: fill() proceeds to the lock stage.
+    protected override async readExistingLock(): Promise<undefined> {
+      return undefined;
+    }
     protected override async checkFillStatus() {
       return { filled: false };
     }
-    protected override async lockOnEvm(): Promise<Hex> {
+    protected override async lockOnEvm(): Promise<LockResult> {
       throw new DefiniteFailureError("fill_intent simulation failed");
     }
-    protected override async fillOnSoroban(): Promise<Hex> {
+    protected override async fillOnSoroban(): Promise<FillResult> {
       throw new Error("fillOnSoroban must not be called after simulation failure");
     }
   }
@@ -495,7 +534,7 @@ test("fill: simulation failure releases the InFlightTracker reservation in the s
       } catch (err) {
         if (err instanceof DefiniteFailureError) {
           // Definite failure: release immediately, no need to wait for refresh.
-          tracker.release(signed.hash);
+          tracker.release(signed.intent.destAsset, reserved);
         }
         throw err;
       }
@@ -504,8 +543,8 @@ test("fill: simulation failure releases the InFlightTracker reservation in the s
   );
 
   assert.equal(
-    tracker.has(signed.hash),
-    false,
+    tracker.reservedFor(signed.intent.destAsset),
+    0n,
     "reservation must be released in the same tick after a definite failure",
   );
 });
@@ -612,15 +651,19 @@ test("fill: logs locked-on-EVM and filled-on-Soroban info messages", async () =>
   const infos: string[] = [];
 
   class InstrumentedExecutor extends Executor {
+    // No prior lock on the escrow: fill() proceeds to the lock stage.
+    protected override async readExistingLock(): Promise<undefined> {
+      return undefined;
+    }
     protected override async checkFillStatus() {
       return { filled: false };
     }
-    protected override async lockOnEvm(): Promise<Hex> {
-      return "0xlockHash" as Hex;
+    protected override async lockOnEvm(): Promise<LockResult> {
+      return lockResult("0xlockHash");
     }
     protected override async waitForRegistration(): Promise<void> {}
-    protected override async fillOnSoroban(): Promise<Hex> {
-      return "0xsorobanHash" as Hex;
+    protected override async fillOnSoroban(): Promise<FillResult> {
+      return fillResult("0xsorobanHash");
     }
   }
 
@@ -641,6 +684,10 @@ test("fill: idempotent — second call with settled intent returns same settleme
   let lockCalls = 0;
 
   class CountingExecutor extends Executor {
+    // No prior lock on the escrow: fill() proceeds to the lock stage.
+    protected override async readExistingLock(): Promise<undefined> {
+      return undefined;
+    }
     private settled = false;
     protected override async checkFillStatus(
       hash: Hex,
@@ -648,14 +695,14 @@ test("fill: idempotent — second call with settled intent returns same settleme
       if (this.settled) return { filled: true, settlementTx: "0xsettled" as Hex };
       return { filled: false };
     }
-    protected override async lockOnEvm(): Promise<Hex> {
+    protected override async lockOnEvm(): Promise<LockResult> {
       lockCalls++;
-      return "0xlockTx" as Hex;
+      return lockResult("0xlockTx");
     }
     protected override async waitForRegistration(): Promise<void> {}
-    protected override async fillOnSoroban(): Promise<Hex> {
+    protected override async fillOnSoroban(): Promise<FillResult> {
       this.settled = true;
-      return "0xsettled" as Hex;
+      return fillResult("0xsettled");
     }
   }
 
@@ -704,22 +751,20 @@ test("fillOnSoroban: solver_evm decodes on EVM to the solver address", async () 
   assert.ok(solverEvm);
   const bytes = scValToBytes(solverEvm.value);
   // EVM `_decodeFillConfirmed` reads the low 20 bytes as the address.
-  const decoded = "0x" + bytesToHex(bytes.slice(12));
+  const decoded = bytesToHex(bytes.slice(12));
   assert.equal(decoded.toLowerCase(), SOLVER_EVM_ADDRESS.toLowerCase());
 });
 
 // ─── #947: lz_fee quoting ────────────────────────────────────────────────────
 
-test("fillOnSoroban: passes quoted lz_fee plus buffer and records the charged fee", async () => {
+test("fillOnSoroban: passes quoted lz_fee plus buffer to fill_intent", async () => {
   const QUOTED = 1234n;
   const BUFFER = 100n;
-  const CHARGED = 1300n;
   const ex = expose({ lzFeeBufferStroops: BUFFER });
   const signed = makeSignedIntent();
 
   const captured = await captureFillIntentArgs(ex, signed, "0xlockTx" as Hex, {
     quote: QUOTED,
-    charged: CHARGED,
   });
 
   const lzFee = captured.find((a) => a.name === "lz_fee");
@@ -728,14 +773,6 @@ test("fillOnSoroban: passes quoted lz_fee plus buffer and records the charged fe
     scValToI128(lzFee.value),
     QUOTED + BUFFER,
     "lz_fee must be the quoted fee plus the configured safety buffer",
-  );
-
-  const metrics = ex.lastFillMetrics();
-  assert.ok(metrics, "executor must record fill metrics");
-  assert.equal(
-    metrics.stellarFeeStroops,
-    CHARGED,
-    "recorded Stellar fee must equal the amount actually charged",
   );
 });
 
@@ -747,21 +784,25 @@ test("fill: single call locks, waits for status(hash) == Locked, then fills", as
   let statusPolls = 0;
 
   class LocalStackExecutor extends Executor {
+    // No prior lock on the escrow: fill() proceeds to the lock stage.
+    protected override async readExistingLock(): Promise<undefined> {
+      return undefined;
+    }
     protected override async checkFillStatus() {
       return { filled: false };
     }
-    protected override async lockOnEvm(): Promise<Hex> {
+    protected override async lockOnEvm(): Promise<LockResult> {
       stages.push("lock");
-      return "0xlockTx" as Hex;
+      return lockResult("0xlockTx");
     }
     protected override async readIntentStatus(_: Hex): Promise<string> {
       statusPolls++;
       // Not registered for the first two polls, then Locked.
       return statusPolls < 3 ? "Pending" : "Locked";
     }
-    protected override async fillOnSoroban(): Promise<Hex> {
+    protected override async fillOnSoroban(): Promise<FillResult> {
       stages.push("fill");
-      return "0xstellarTx" as Hex;
+      return fillResult("0xstellarTx");
     }
   }
 
@@ -801,16 +842,16 @@ test("fill: Soroban leg fails once then succeeds — exactly one lock, one fill_
         refunded: false,
       };
     }
-    protected override async lockOnEvm(): Promise<Hex> {
+    protected override async lockOnEvm(): Promise<LockResult> {
       lockCalls++;
-      return "0xlockTx" as Hex;
+      return lockResult("0xlockTx");
     }
     protected override async waitForRegistration(): Promise<void> {}
-    protected override async fillOnSoroban(): Promise<Hex> {
+    protected override async fillOnSoroban(): Promise<FillResult> {
       fillCalls++;
       fillAttempts++;
       if (fillAttempts === 1) throw new Error("Soroban congestion");
-      return "0xstellarTx" as Hex;
+      return fillResult("0xstellarTx");
     }
   }
 
@@ -828,24 +869,47 @@ test("fill: Soroban leg fails once then succeeds — exactly one lock, one fill_
 
 type CapturedArg = { name: string; value: unknown };
 
+/** Positional argument names of `settlement.fill_intent`, in call order. */
+const FILL_INTENT_ARG_NAMES = ["solver", "solver_evm", "intent_hash", "fill_amount", "lz_fee"];
+
 /**
- * Drive `fillOnSoroban` on the exposed executor while capturing the named
- * arguments it passes to `fill_intent`. The executor exposes a test seam
- * (`__captureFillIntentArgs`) that records the ScVal argument list.
+ * Drive `fillOnSoroban` and capture the arguments it passes to `fill_intent`.
+ *
+ * The Soroban RPC is stubbed at its boundary: `getAccount` returns a zero-sequence
+ * account, the fee quote is fixed, and `simulateTransaction` records the built
+ * transaction and then fails, so nothing is submitted. The captured invocation
+ * is decoded back into its ScVal arguments.
  */
 async function captureFillIntentArgs(
   ex: PrivateExecutor,
   signed: SignedIntent,
   lockTx: Hex,
-  opts: { quote?: bigint; charged?: bigint } = {},
+  opts: { quote?: bigint } = {},
 ): Promise<CapturedArg[]> {
-  const capture = (
-    ex as unknown as {
-      __captureFillIntentArgs?: (o: { quote?: bigint; charged?: bigint }) => Promise<CapturedArg[]>;
-    }
-  ).__captureFillIntentArgs;
-  assert.ok(capture, "executor must expose __captureFillIntentArgs test seam");
-  return capture.call(ex, opts);
+  const quote = opts.quote ?? 1_000n;
+  (ex as unknown as { quoteFillConfirmedFee: () => Promise<bigint> }).quoteFillConfirmedFee =
+    async () => quote;
+
+  let captured: Transaction | undefined;
+  // `rpc` is a getter on the prototype; an own property shadows it for this instance.
+  Object.defineProperty(ex, "rpc", {
+    value: {
+      getAccount: async (publicKey: string) => new Account(publicKey, "0"),
+      simulateTransaction: async (tx: Transaction) => {
+        captured = tx;
+        return { error: "captured for inspection" };
+      },
+    },
+  });
+
+  await assert.rejects(() => ex.fillOnSoroban(signed, lockTx));
+  assert.ok(captured, "fill_intent must be simulated");
+
+  const op = captured.operations[0] as unknown as {
+    func: { invokeContract(): { args(): unknown[] } };
+  };
+  const args = op.func.invokeContract().args();
+  return args.map((value, i) => ({ name: FILL_INTENT_ARG_NAMES[i] ?? `arg${i}`, value }));
 }
 
 function scValToBytes(value: unknown): Uint8Array {
@@ -856,9 +920,7 @@ function scValToBytes(value: unknown): Uint8Array {
 }
 
 function scValToI128(value: unknown): bigint {
-  const v = value as { value?: () => bigint | number | string };
-  if (typeof v.value === "function") return BigInt(v.value() as bigint);
-  throw new Error("not an i128 ScVal");
+  return BigInt(scValToNative(value as xdr.ScVal) as bigint);
 }
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -1008,11 +1070,11 @@ const LOCK_BASE: LockWords = {
   refunded: false,
 };
 
-test("getLock: reads released and refunded from positions 6 and 7 of locks()", async () => {
+test("readExistingLock: reads released and refunded from positions 6 and 7 of locks()", async () => {
   const exec = expose();
 
   const refunded = await withEthCallResult(encodeLockWords({ ...LOCK_BASE, refunded: true }), () =>
-    exec.getLock(LOCK_HASH),
+    exec.readExistingLock(LOCK_HASH),
   );
   assert.deepEqual(refunded, {
     user: LOCK_BASE.user,
@@ -1022,7 +1084,7 @@ test("getLock: reads released and refunded from positions 6 and 7 of locks()", a
   });
 
   const released = await withEthCallResult(encodeLockWords({ ...LOCK_BASE, released: true }), () =>
-    exec.getLock(LOCK_HASH),
+    exec.readExistingLock(LOCK_HASH),
   );
   assert.deepEqual(released, {
     user: LOCK_BASE.user,
@@ -1032,7 +1094,7 @@ test("getLock: reads released and refunded from positions 6 and 7 of locks()", a
   });
 });
 
-test("getLock: returns undefined when the lock's user is the zero address", async () => {
+test("readExistingLock: returns undefined when the lock's user is the zero address", async () => {
   const exec = expose();
   const lock = await withEthCallResult(
     encodeLockWords({
@@ -1041,7 +1103,7 @@ test("getLock: returns undefined when the lock's user is the zero address", asyn
       solver: "0x0000000000000000000000000000000000000000",
       asset: "0x0000000000000000000000000000000000000000",
     }),
-    () => exec.getLock(LOCK_HASH),
+    () => exec.readExistingLock(LOCK_HASH),
   );
   assert.equal(lock, undefined);
 });

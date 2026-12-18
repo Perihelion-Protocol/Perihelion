@@ -261,12 +261,7 @@ export class EnforcedPauseError extends PerihelionContractError {
  */
 export class PeerNotSetError extends PerihelionContractError {
   constructor(selector?: string, options?: ErrorOptions) {
-    super(
-      "PeerNotSet",
-      selector,
-      undefined,
-      options,
-    );
+    super("PeerNotSet", selector, undefined, options);
     this.message =
       `[Perihelion] Contract reverted with PeerNotSet` +
       (selector ? ` (selector ${selector})` : "") +

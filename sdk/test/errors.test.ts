@@ -169,8 +169,14 @@ test("IntentValidationError can be caught as PerihelionError", () => {
     caught = e;
   }
   assert.ok(caught instanceof PerihelionError, "should be catchable as PerihelionError");
-  assert.ok(caught instanceof PerihelionValidationError, "should be catchable as PerihelionValidationError");
-  assert.ok(caught instanceof IntentValidationError, "should be catchable as IntentValidationError");
+  assert.ok(
+    caught instanceof PerihelionValidationError,
+    "should be catchable as PerihelionValidationError",
+  );
+  assert.ok(
+    caught instanceof IntentValidationError,
+    "should be catchable as IntentValidationError",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -219,10 +225,7 @@ test("all SDK error types pass instanceof PerihelionError", () => {
       e instanceof PerihelionError,
       `expected ${e.constructor.name} to be instanceof PerihelionError`,
     );
-    assert.ok(
-      e instanceof Error,
-      `expected ${e.constructor.name} to be instanceof Error`,
-    );
+    assert.ok(e instanceof Error, `expected ${e.constructor.name} to be instanceof Error`);
   }
 });
 
@@ -273,8 +276,11 @@ function abiErrorSignature(name: string): string {
 function abiErrorNames(): string[] {
   const abi = (escrowAbi as { ESCROW_ABI?: unknown[] }).ESCROW_ABI ?? [];
   return abi
-    .filter((entry): entry is { type: string; name: string } =>
-      typeof entry === "object" && entry !== null && (entry as { type?: string }).type === "error",
+    .filter(
+      (entry): entry is { type: string; name: string } =>
+        typeof entry === "object" &&
+        entry !== null &&
+        (entry as { type?: string }).type === "error",
     )
     .map((entry) => entry.name);
 }

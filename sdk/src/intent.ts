@@ -293,7 +293,10 @@ export interface TrustlineCheckResult {
  * lacks a trustline for a classic `CODE:ISSUER` asset, or does not exist for `native`.
  * The check is opt-in: when neither option is provided, no network call is made.
  */
-export type TrustlineCheck = (destination: string, destAsset: string) => Promise<TrustlineCheckResult>;
+export type TrustlineCheck = (
+  destination: string,
+  destAsset: string,
+) => Promise<TrustlineCheckResult>;
 
 /**
  * Minimal Horizon account shape used by the built-in trustline check.
@@ -341,10 +344,7 @@ export function horizonTrustlineCheck(horizon: HorizonClientLike): TrustlineChec
     const code = destAsset.slice(0, sep);
     const issuer = destAsset.slice(sep + 1);
     const hasTrustline = (account.balances ?? []).some(
-      (b) =>
-        b.asset_type !== "native" &&
-        b.asset_code === code &&
-        b.asset_issuer === issuer,
+      (b) => b.asset_type !== "native" && b.asset_code === code && b.asset_issuer === issuer,
     );
     if (!hasTrustline) {
       return {
@@ -390,11 +390,11 @@ export interface BuildOptions {
    * receive `destAsset` (missing account for `native`, or missing trustline for
    * a classic `CODE:ISSUER` asset). See {@link TrustlineCheck}.
    */
-  checkTrustline?: TrustlineCheck;
+  checkTrustline?: TrustlineCheck | boolean;
   /**
-   * Convenience alternative to {@link BuildOptions.checkTrustline}: a Horizon
-   * client used to build the default trustline check via
-   * {@link horizonTrustlineCheck}. Ignored when `checkTrustline` is set.
+   * Horizon client used by the default trustline check. Required when
+   * `checkTrustline` is `true`; ignored when `checkTrustline` is a function.
+   * Horizon is never queried unless the check is requested.
    */
   horizon?: HorizonClientLike;
 }
@@ -435,19 +435,16 @@ export interface BuildOptions {
  * @throws {@link PerihelionValidationError} if any field is malformed
  * @returns A fully-formed Intent with nonce and preferredSolver filled in
  */
-export async function buildIntent(params: IntentParams, options?: BuildOptions): Promise<Intent> {
-  validateIntent(params);
-
-  const trustlineCheck = options?.checkTrustline ?? (options?.horizon ? horizonTrustlineCheck(options.horizon) : undefined);
-  if (trustlineCheck) {
-    const result = await trustlineCheck(params.destination, params.destAsset);
-    if (!result.ok) {
-      throw new IntentValidationError(
-        "destination",
-        result.reason ?? `destination cannot receive ${params.destAsset}`,
-      );
-    }
+export function buildIntent(params: IntentParams, options?: BuildOptions): Intent {
+  if (options?.checkTrustline !== undefined) {
+    // Fail closed: a caller that asked for the trustline pre-check must not get
+    // an unchecked intent back. The check is async, so it lives in buildIntentChecked.
+    throw new PerihelionValidationError(
+      "checkTrustline is only honoured by buildIntentChecked",
+      "checkTrustline",
+    );
   }
+  validateIntent(params);
 
   const vMin = options?.vMin ?? DEFAULT_V_MIN;
   const suppressWarning = options?.suppressWarning ?? false;
@@ -499,6 +496,46 @@ export async function buildIntent(params: IntentParams, options?: BuildOptions):
   }
 
   return intent;
+}
+
+/**
+ * Build an intent, first running the opt-in destination trustline pre-check.
+ *
+ * Use this instead of {@link buildIntent} when the recipient may lack an account
+ * or trustline. `checkTrustline: true` uses `horizon` to build the default check;
+ * a function is used as the check directly. Horizon is never queried unless the
+ * check is requested.
+ */
+export async function buildIntentChecked(
+  params: IntentParams,
+  options?: BuildOptions,
+): Promise<Intent> {
+  validateIntent(params);
+
+  const requested = options?.checkTrustline;
+  let trustlineCheck: TrustlineCheck | undefined;
+  if (typeof requested === "function") {
+    trustlineCheck = requested;
+  } else if (requested === true) {
+    if (!options?.horizon) {
+      throw new PerihelionValidationError(
+        "checkTrustline: true requires a horizon client",
+        "checkTrustline",
+      );
+    }
+    trustlineCheck = horizonTrustlineCheck(options.horizon);
+  }
+  if (trustlineCheck) {
+    const result = await trustlineCheck(params.destination, params.destAsset);
+    if (!result.ok) {
+      throw new IntentValidationError(
+        "destination",
+        result.reason ?? `destination cannot receive ${params.destAsset}`,
+      );
+    }
+  }
+
+  return buildIntent(params, { ...options, checkTrustline: undefined });
 }
 
 /**

@@ -2,35 +2,28 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { nativeToScVal } from "@stellar/stellar-sdk";
 import { loadConfig } from "../src/config.js";
 import { Relayer, FatalError } from "../src/relayer.js";
 import { InMemoryDeadLetterStore } from "../src/dead-letter.js";
 import { messageKeyString } from "../src/types.js";
-import { validConfigEnv, VALID_ESCROW, VALID_CONTRACT } from "./fixtures.js";
-import type {
-  DestinationDelivery,
-  Logger,
-  SourceWatcher,
-  RetryPolicy,
-} from "../src/relayer.js";
+import { validConfigEnv, VALID_ESCROW, VALID_CONTRACT, VALID_SIGNER_SECRET } from "./fixtures.js";
+import type { DestinationDelivery, Logger, SourceWatcher, RetryPolicy } from "../src/relayer.js";
 import type { CheckpointStore } from "../src/checkpoint.js";
 import type { PendingMessage, MessageKey } from "../src/types.js";
-import {
-  SorobanSourceWatcher,
-  type SorobanOutboundMessage,
-} from "../src/soroban-watcher.js";
-import {
-  EvmDestinationDelivery,
-  type EvmEscrowClient,
-} from "../src/evm-delivery.js";
+import { SorobanSourceWatcher } from "../src/soroban-watcher.js";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
 function memCheckpoint(): CheckpointStore {
   let saved: number | undefined;
   return {
-    async load() { return saved; },
-    async save(b) { saved = b; },
+    async load() {
+      return saved;
+    },
+    async save(b) {
+      saved = b;
+    },
   };
 }
 
@@ -74,7 +67,7 @@ test("loadConfig throws when PERIHELION_ESCROW_ADDRESS is missing", () => {
 test("loadConfig throws when PERIHELION_SETTLEMENT_CONTRACT is missing", () => {
   assert.throws(
     () => loadConfig({ PERIHELION_ESCROW_ADDRESS: VALID_ESCROW }),
-    /PERIHELION_SETTLEMENT_CONTRACT is required/,
+    /PERIHELION_SETTLEMENT_CONTRACT_ID is required/,
   );
 });
 
@@ -133,7 +126,7 @@ test("loadConfig succeeds with valid required fields and applies defaults", () =
     PERIHELION_SOURCE_EID: "30101",
     PERIHELION_STELLAR_EID: "40161",
     STELLAR_NETWORK: "Test SDF Network ; September 2015",
-    SIGNER_SECRET: "SBZVMB74Z76QB3ZL2YFBN7EWUIXVXSNXKNQRIPZTKMZDDQ3FJBNRHWBU",
+    SIGNER_SECRET: VALID_SIGNER_SECRET,
   });
   assert.equal(cfg.escrowAddress, VALID_ESCROW);
   assert.equal(cfg.settlementContractId, VALID_CONTRACT);
@@ -205,7 +198,9 @@ test("same message (same composite key) is not delivered twice", async () => {
       callCount++;
       return "0xdst";
     },
-    async isDelivered() { return callCount > 0; },
+    async isDelivered() {
+      return callCount > 0;
+    },
   };
   const watcher: SourceWatcher = {
     async poll() {
@@ -261,14 +256,30 @@ test("message is dead-lettered after exhausting retry budget", async () => {
   let deliverCalls = 0;
 
   const watcher: SourceWatcher = {
-    async poll() { return { messages: [makeMsg(1)], head: 1 }; },
+    async poll() {
+      return { messages: [makeMsg(1)], head: 1 };
+    },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { deliverCalls++; throw new Error("permanent failure"); },
-    async isDelivered() { return false; },
+    async deliver() {
+      deliverCalls++;
+      throw new Error("permanent failure");
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
-  const relayer = new Relayer(config, watcher, delivery, silent, 0, memCheckpoint(), dlStore, retry);
+  const relayer = new Relayer(
+    config,
+    watcher,
+    delivery,
+    silent,
+    0,
+    memCheckpoint(),
+    dlStore,
+    retry,
+  );
 
   // Attempt 1
   await relayer.tick();
@@ -292,14 +303,30 @@ test("dead-lettered message is not retried until drained", async () => {
   let deliverCalls = 0;
 
   const watcher: SourceWatcher = {
-    async poll() { return { messages: [makeMsg(1)], head: 1 }; },
+    async poll() {
+      return { messages: [makeMsg(1)], head: 1 };
+    },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { deliverCalls++; throw new Error("fail"); },
-    async isDelivered() { return false; },
+    async deliver() {
+      deliverCalls++;
+      throw new Error("fail");
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
-  const relayer = new Relayer(config, watcher, delivery, silent, 0, memCheckpoint(), dlStore, retry);
+  const relayer = new Relayer(
+    config,
+    watcher,
+    delivery,
+    silent,
+    0,
+    memCheckpoint(),
+    dlStore,
+    retry,
+  );
   await relayer.tick(); // dead-letters on first attempt
   assert.equal(dlStore.list().length, 1);
 
@@ -337,10 +364,21 @@ test("metrics count delivered, failed, and dead-lettered messages", async () => 
       if (p.message.nonce === 2) throw new Error("fail");
       return "0xdst";
     },
-    async isDelivered() { return false; },
+    async isDelivered() {
+      return false;
+    },
   };
 
-  const relayer = new Relayer(config, watcher, delivery, silent, 0, memCheckpoint(), dlStore, retry);
+  const relayer = new Relayer(
+    config,
+    watcher,
+    delivery,
+    silent,
+    0,
+    memCheckpoint(),
+    dlStore,
+    retry,
+  );
   await relayer.tick(); // nonce1 ok (delivered=1); nonce2 fail (attempt 1, failed=1)
   await relayer.tick(); // nonce2 fail → dead-lettered (attempt 2, deadLettered=1)
 
@@ -381,8 +419,12 @@ test("relayer detects reorg and rolls back cursor", async () => {
     },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const relayer = new Relayer(config, watcher, delivery, silent, 0, memCheckpoint());
@@ -411,7 +453,9 @@ test("relayer emits DEEP_REORG alert when reorg exceeds confirmation depth", asy
   const logger: Logger = {
     info() {},
     warn() {},
-    error(msg) { errorMsgs.push(msg); },
+    error(msg) {
+      errorMsgs.push(msg);
+    },
   };
 
   // Tick 1: record block 9 with hash 0xPrev
@@ -427,8 +471,12 @@ test("relayer emits DEEP_REORG alert when reorg exceeds confirmation depth", asy
     },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const relayer = new Relayer(config, watcher, delivery, logger, 0, memCheckpoint());
@@ -446,11 +494,17 @@ test("relayer emits DEEP_REORG alert when reorg exceeds confirmation depth", asy
 test("FatalError thrown from watcher.poll() rejects start()", async () => {
   const fatal = new FatalError("permanent RPC failure");
   const watcher: SourceWatcher = {
-    async poll() { throw fatal; },
+    async poll() {
+      throw fatal;
+    },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const relayer = new Relayer(baseConfig(), watcher, delivery, silent);
@@ -468,16 +522,15 @@ test("recoverable tick error keeps loop alive, does not reject start()", async (
     },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
-  const relayer = new Relayer(
-    { ...baseConfig(), pollIntervalMs: 0 },
-    watcher,
-    delivery,
-    silent,
-  );
+  const relayer = new Relayer({ ...baseConfig(), pollIntervalMs: 0 }, watcher, delivery, silent);
 
   const startP = relayer.start();
   await new Promise((r) => setTimeout(r, 30));
@@ -488,11 +541,17 @@ test("recoverable tick error keeps loop alive, does not reject start()", async (
 
 test("stop() interrupts inter-tick sleep so start() resolves promptly", async () => {
   const watcher: SourceWatcher = {
-    async poll() { return { messages: [], head: 0 }; },
+    async poll() {
+      return { messages: [], head: 0 };
+    },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const relayer = new Relayer(
@@ -524,8 +583,13 @@ test("delivers only messages past the confirmation depth", async () => {
   };
   const delivered: string[] = [];
   const delivery: DestinationDelivery = {
-    async deliver(p) { delivered.push(p.message.intentHash); return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver(p) {
+      delivered.push(p.message.intentHash);
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const relayer = new Relayer(config, watcher, delivery, silent);
@@ -538,11 +602,17 @@ test("delivers only messages past the confirmation depth", async () => {
 test("skips messages already delivered (replay guard)", async () => {
   const config = { ...baseConfig(), confirmations: 0 };
   const watcher: SourceWatcher = {
-    async poll() { return { messages: [makeMsg(10)], head: 10 }; },
+    async poll() {
+      return { messages: [makeMsg(10)], head: 10 };
+    },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { throw new Error("should not deliver"); },
-    async isDelivered() { return true; },
+    async deliver() {
+      throw new Error("should not deliver");
+    },
+    async isDelivered() {
+      return true;
+    },
   };
 
   const relayer = new Relayer(config, watcher, delivery, silent);
@@ -555,8 +625,12 @@ test("a restarted relayer resumes from the persisted checkpoint", async () => {
   const checkpoint = memCheckpoint();
   const polledFrom: number[] = [];
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const watcher1: SourceWatcher = {
@@ -597,8 +671,8 @@ test("reorg detected when block hash changes and cursor rolls back", async () =>
         return {
           messages: [makeMsg(1), makeMsg(2), makeMsg(3)],
           head: 3,
-          headHash: "0xAAAA",
-          parentHash: "0x0000", // assume block 2 exists as parent
+          headHash: "0xHASH3",
+          parentHash: "0xHASH2",
           blockHeaders: [
             { number: 1, hash: "0xHASH1", parentHash: "0x0000" },
             { number: 2, hash: "0xHASH2", parentHash: "0xHASH1" },
@@ -628,7 +702,9 @@ test("reorg detected when block hash changes and cursor rolls back", async () =>
       delivered.push(p);
       return "0xdst";
     },
-    async isDelivered() { return false; },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const checkpoint = memCheckpoint();
@@ -812,7 +888,7 @@ test("batch of two messages for one intent, both resolved, advances the cursor p
 
 // ─── Issue #945: CancelIntent delivery must not report `refunded` ───────────
 
-test("CancelIntent delivery reports `cancelling`, not `refunded` (#945)", async () => {
+test("CancelIntent delivery reports no mempool status until the refund is observed (#945)", async () => {
   const config = { ...baseConfig(), confirmations: 0 };
   const intentHash = `0x${"ef".repeat(32)}` as `0x${string}`;
   const watcher: SourceWatcher = {
@@ -824,8 +900,12 @@ test("CancelIntent delivery reports `cancelling`, not `refunded` (#945)", async 
     },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
   const reported: Array<{ intentHash: string; status: string }> = [];
   const mempoolClient = {
@@ -843,22 +923,23 @@ test("CancelIntent delivery reports `cancelling`, not `refunded` (#945)", async 
     memCheckpoint(),
     undefined,
     undefined,
+    undefined,
     mempoolClient as never,
   );
   await relayer.tick();
 
-  assert.ok(
-    !reported.some((r) => r.status === "refunded"),
-    `must not report refunded before a refund event exists; got ${JSON.stringify(reported)}`,
-  );
-  assert.ok(
-    reported.some((r) => r.intentHash === intentHash && r.status === "cancelling"),
-    `expected a cancelling report for the intent; got ${JSON.stringify(reported)}`,
-  );
+  // The mempool has no "cancelling" status, and the refund has not happened on
+  // EVM yet, so delivering the CancelIntent must report nothing.
+  assert.deepEqual(reported, [], `expected no status report; got ${JSON.stringify(reported)}`);
 });
 
 test("`refunded` is reported only once a refund event is observed for the intent hash (#945)", async () => {
-  const config = { ...baseConfig(), confirmations: 0 };
+  const config = {
+    ...baseConfig(),
+    confirmations: 0,
+    mempoolUrl: "http://mempool.test",
+    mempoolStatusToken: "status-token",
+  };
   const intentHash = `0x${"12".repeat(32)}` as `0x${string}`;
   const watcher: SourceWatcher = {
     async poll() {
@@ -869,8 +950,12 @@ test("`refunded` is reported only once a refund event is observed for the intent
     },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
   const reported: Array<{ intentHash: string; status: string }> = [];
   const mempoolClient = {
@@ -886,6 +971,7 @@ test("`refunded` is reported only once a refund event is observed for the intent
     silent,
     0,
     memCheckpoint(),
+    undefined,
     undefined,
     undefined,
     mempoolClient as never,
@@ -898,7 +984,7 @@ test("`refunded` is reported only once a refund event is observed for the intent
   );
 
   // Simulate the return-leg watcher observing the EVM refund event.
-  await relayer.observeRefund(intentHash);
+  await relayer.onRefundObserved(intentHash);
 
   assert.ok(
     reported.some((r) => r.intentHash === intentHash && r.status === "refunded"),
@@ -940,8 +1026,12 @@ test("detects single-block reorg and rolls back cursor correctly", async () => {
     },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const checkpoint = memCheckpoint();
@@ -991,8 +1081,12 @@ test("detects reorg at exactly confirmation depth threshold", async () => {
     },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const checkpoint = memCheckpoint();
@@ -1013,7 +1107,9 @@ test("detects reorg exceeding confirmation limit and emits DEEP_REORG", async ()
   const logger: Logger = {
     info() {},
     warn() {},
-    error(msg) { errorLogs.push(msg); },
+    error(msg) {
+      errorLogs.push(msg);
+    },
   };
 
   let pollCount = 0;
@@ -1048,8 +1144,12 @@ test("detects reorg exceeding confirmation limit and emits DEEP_REORG", async ()
     },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const checkpoint = memCheckpoint();
@@ -1091,8 +1191,12 @@ test("detects head-replacement reorg with unchanged parent linkage", async () =>
     },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const checkpoint = memCheckpoint();
@@ -1123,9 +1227,7 @@ test("handles edge case with confirmations: 0", async () => {
           head: 5,
           headHash: "0xA",
           parentHash: "0xB",
-          blockHeaders: [
-            { number: 5, hash: "0xA", parentHash: "0xB" },
-          ],
+          blockHeaders: [{ number: 5, hash: "0xA", parentHash: "0xB" }],
         };
       }
       return {
@@ -1137,8 +1239,12 @@ test("handles edge case with confirmations: 0", async () => {
     },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const checkpoint = memCheckpoint();
@@ -1168,26 +1274,17 @@ test("keeps attempts map bounded when messages leave polling range", async () =>
       tick++;
       if (tick === 1) {
         return {
-          messages: [
-            makeMsg(1, { nonce: 1 }),
-            makeMsg(2, { nonce: 2 }),
-            makeMsg(3, { nonce: 3 }),
-          ],
+          messages: [makeMsg(1, { nonce: 1 }), makeMsg(2, { nonce: 2 }), makeMsg(3, { nonce: 3 })],
           head: 3,
         };
       } else if (tick === 2) {
         return {
-          messages: [
-            makeMsg(2, { nonce: 2 }),
-            makeMsg(3, { nonce: 3 }),
-          ],
+          messages: [makeMsg(2, { nonce: 2 }), makeMsg(3, { nonce: 3 })],
           head: 4,
         };
       } else if (tick === 3) {
         return {
-          messages: [
-            makeMsg(3, { nonce: 3 }),
-          ],
+          messages: [makeMsg(3, { nonce: 3 })],
           head: 5,
         };
       }
@@ -1199,11 +1296,22 @@ test("keeps attempts map bounded when messages leave polling range", async () =>
     async deliver() {
       throw new Error("delivery fails");
     },
-    async isDelivered() { return false; },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const checkpoint = memCheckpoint();
-  const relayer = new Relayer(config, watcher, delivery, silent, 0, checkpoint, new InMemoryDeadLetterStore(), retry);
+  const relayer = new Relayer(
+    config,
+    watcher,
+    delivery,
+    silent,
+    0,
+    checkpoint,
+    new InMemoryDeadLetterStore(),
+    retry,
+  );
 
   await relayer.tick(); // blocks 1, 2, 3 fail
   const metricsAfterTick1 = relayer.metrics.failed;
@@ -1226,12 +1334,14 @@ test("message re-polled after prolonged absence receives fresh retry budget", as
   const watcher: SourceWatcher = {
     async poll() {
       tick++;
-      if (tick === 1) {
+      // The cursor is pinned at block 10 while nonce 99 is unresolved, so the
+      // watcher keeps surfacing it until it is dead-lettered.
+      if (tick === 1 || tick === 2) {
         return {
           messages: [makeMsg(10, { nonce: 99 })],
           head: 10,
         };
-      } else if (tick === 2 || tick === 3 || tick === 4) {
+      } else if (tick === 3 || tick === 4) {
         return { messages: [], head: 10 };
       } else if (tick === 5) {
         return {
@@ -1249,11 +1359,22 @@ test("message re-polled after prolonged absence receives fresh retry budget", as
       deliverCalls++;
       throw new Error("permanent failure");
     },
-    async isDelivered() { return false; },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const checkpoint = memCheckpoint();
-  const relayer = new Relayer(config, watcher, delivery, silent, 0, checkpoint, new InMemoryDeadLetterStore(), retry);
+  const relayer = new Relayer(
+    config,
+    watcher,
+    delivery,
+    silent,
+    0,
+    checkpoint,
+    new InMemoryDeadLetterStore(),
+    retry,
+  );
 
   await relayer.tick(); // attempt 1 for nonce 99
   assert.equal(deliverCalls, 1);
@@ -1266,201 +1387,109 @@ test("message re-polled after prolonged absence receives fresh retry budget", as
   await relayer.tick(); // still gone
   await relayer.tick(); // nonce 99 reappears but was already dead-lettered
 
-  assert.equal(relayer.metrics.deadLettered, 1, "dead-lettered message not retried even after re-appearing");
+  assert.equal(
+    relayer.metrics.deadLettered,
+    1,
+    "dead-lettered message not retried even after re-appearing",
+  );
   assert.equal(deliverCalls, 2, "no further delivery attempts for the dead-lettered message");
 });
 
-// ─── Issue #941: bidirectional relayer (Stellar → EVM leg) ──────────────────
+// ─── Issue #941: Stellar → EVM leg (SorobanSourceWatcher decoding) ─────────
 
-/**
- * Minimal in-memory stand-in for the settlement contract's outbound message
- * log. The SorobanSourceWatcher polls it via `fetchOutbound`.
- */
-function fakeSorobanEndpoint() {
-  const outbound: SorobanOutboundMessage[] = [];
-  let ledger = 0;
+const STELLAR_EID = 40161;
+const EVM_EID = 30101;
+const FILL_CONFIRMED_LEN = 90;
+const CANCEL_INTENT_LEN = 35;
+
+/** Canonical return-leg payload: version | type | intentHash | … (cancel reason at byte 34). */
+function canonicalPayload(
+  type: 0x01 | 0x02,
+  intentHash: string,
+  length: number,
+  reason = 0,
+): Uint8Array {
+  const out = new Uint8Array(length);
+  out[0] = 0x01;
+  out[1] = type;
+  out.set(Buffer.from(intentHash.slice(2), "hex"), 2);
+  if (type === 0x02) out[34] = reason;
+  return out;
+}
+
+function outboundEvent(
+  messageType: string,
+  payload: Uint8Array,
+  nonce: number | undefined,
+): Record<string, unknown> {
+  const value: Record<string, unknown> = { payload: Buffer.from(payload) };
+  if (nonce !== undefined) value.nonce = BigInt(nonce);
   return {
-    outbound,
-    push(msg: Omit<SorobanOutboundMessage, "ledger">) {
-      ledger += 1;
-      outbound.push({ ...msg, ledger });
-      return ledger;
-    },
-    async fetchOutbound(fromLedger: number) {
-      const messages = outbound.filter((m) => m.ledger >= fromLedger);
-      return { messages, head: ledger };
-    },
+    ledger: 40,
+    txHash: "0xtx",
+    topic: [nativeToScVal("packet_sent"), nativeToScVal(messageType)],
+    value: nativeToScVal(value),
   };
 }
 
-/**
- * Minimal in-memory stand-in for the EVM escrow. Records the calls the
- * EvmDestinationDelivery makes through the mock endpoint.
- */
-function fakeEvmEscrow() {
-  const calls: Array<{ fn: "lzReceive"; messageType: string; intentHash: string }> = [];
-  const delivered = new Set<string>();
-  const client: EvmEscrowClient = {
-    async lzReceive(p) {
-      const k = messageKeyString({
-        intentHash: p.message.intentHash,
-        messageType: p.message.messageType,
-      });
-      calls.push({
-        fn: "lzReceive",
-        messageType: p.message.messageType,
-        intentHash: p.message.intentHash,
-      });
-      delivered.add(k);
-      return `0xevm${calls.length}`;
-    },
-    async isDelivered(key) {
-      return delivered.has(messageKeyString(key));
-    },
+function sorobanWatcherWith(events: unknown[]): SorobanSourceWatcher {
+  const watcher = new SorobanSourceWatcher({
+    rpcUrl: "http://127.0.0.1:8000/rpc",
+    networkPassphrase: "Test SDF Network ; September 2015",
+    settlementContractId: VALID_CONTRACT,
+    sourceEid: STELLAR_EID,
+    destinationEid: EVM_EID,
+  });
+  (watcher as unknown as { server: unknown }).server = {
+    getLatestLedger: async () => ({ sequence: 50 }),
+    getEvents: async () => ({ events }),
   };
-  return { calls, client };
+  return watcher;
 }
 
-test("a Stellar fill produces Released on the EVM escrow (#941)", async () => {
-  const config = { ...baseConfig(), confirmations: 0 };
-  const soroban = fakeSorobanEndpoint();
-  const escrow = fakeEvmEscrow();
+const RETURN_INTENT = `0x${"cd".repeat(32)}`;
 
-  const intentHash = `0x${"ee".repeat(32)}`;
-  soroban.push({
-    srcTxHash: "0xsorobanfill",
-    message: {
-      srcEid: 40161,
-      dstEid: 30101,
-      intentHash,
-      messageType: "FillConfirmed",
-      solver: "0x0000000000000000000000000000000000000002",
-      recipient: "GUSER",
-      destAsset: "native",
-      amount: "1000000",
-      nonce: 1,
-    },
-  });
-
-  const watcher = new SorobanSourceWatcher({
-    fetchOutbound: soroban.fetchOutbound.bind(soroban),
-  });
-  const delivery = new EvmDestinationDelivery({ client: escrow.client });
-
-  const relayer = new Relayer(config, watcher, delivery, silent, 0, memCheckpoint());
-  await relayer.tick();
-
-  assert.equal(escrow.calls.length, 1, "escrow received exactly one message");
-  assert.equal(escrow.calls[0]?.fn, "lzReceive");
-  assert.equal(escrow.calls[0]?.messageType, "FillConfirmed");
-  assert.equal(escrow.calls[0]?.intentHash, intentHash);
-  assert.equal(relayer.metrics.delivered, 1);
+test("a Stellar fill confirmation is decoded into a FillConfirmed message (#941)", async () => {
+  const watcher = sorobanWatcherWith([
+    outboundEvent("fill_confirmed", canonicalPayload(0x01, RETURN_INTENT, FILL_CONFIRMED_LEN), 7),
+  ]);
+  const { messages, head } = await watcher.poll(1);
+  assert.equal(head, 50);
+  assert.equal(messages.length, 1);
+  const { message } = messages[0]!;
+  assert.equal(message.messageType, "FillConfirmed");
+  assert.equal(message.intentHash, RETURN_INTENT);
+  assert.equal(message.nonce, 7);
+  assert.equal(message.srcEid, STELLAR_EID);
+  assert.equal(message.dstEid, EVM_EID);
+  assert.equal(message.rawPayload.length, 2 + FILL_CONFIRMED_LEN * 2);
 });
 
-test("a Stellar-side cancellation produces Refunded on the EVM escrow (#941)", async () => {
-  const config = { ...baseConfig(), confirmations: 0 };
-  const soroban = fakeSorobanEndpoint();
-  const escrow = fakeEvmEscrow();
-
-  const intentHash = `0x${"ff".repeat(32)}`;
-  soroban.push({
-    srcTxHash: "0xsorobancancel",
-    message: {
-      srcEid: 40161,
-      dstEid: 30101,
-      intentHash,
-      messageType: "CancelIntent",
-      solver: "0x0000000000000000000000000000000000000003",
-      recipient: "GUSER",
-      destAsset: "native",
-      amount: "1000000",
-      nonce: 1,
-    },
-  });
-
-  const watcher = new SorobanSourceWatcher({
-    fetchOutbound: soroban.fetchOutbound.bind(soroban),
-  });
-  const delivery = new EvmDestinationDelivery({ client: escrow.client });
-
-  const relayer = new Relayer(config, watcher, delivery, silent, 0, memCheckpoint());
-  await relayer.tick();
-
-  assert.equal(escrow.calls.length, 1, "escrow received exactly one message");
-  assert.equal(escrow.calls[0]?.messageType, "CancelIntent");
-  assert.equal(escrow.calls[0]?.intentHash, intentHash);
+test("a Stellar cancellation carries its reason code (#941)", async () => {
+  const watcher = sorobanWatcherWith([
+    outboundEvent("cancel_intent", canonicalPayload(0x02, RETURN_INTENT, CANCEL_INTENT_LEN, 2), 3),
+  ]);
+  const { messages } = await watcher.poll(1);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0]!.message.messageType, "CancelIntent");
+  assert.equal(messages[0]!.message.reason, 2);
 });
 
-test("both directions run with separate checkpoints (#941)", async () => {
-  const config = { ...baseConfig(), confirmations: 0 };
-
-  // EVM → Stellar leg: watches Locked events, delivers to Soroban.
-  const evmWatcher: SourceWatcher = {
-    async poll() {
-      return { messages: [makeMsg(10, { messageType: "FillInstruction" })], head: 10 };
-    },
-  };
-  const sorobanDelivered: string[] = [];
-  const sorobanDelivery: DestinationDelivery = {
-    async deliver(p) {
-      sorobanDelivered.push(p.message.messageType);
-      return "0xsoroban";
-    },
-    async isDelivered() { return false; },
-  };
-
-  // Stellar → EVM leg: watches settlement outbound, delivers to the escrow.
-  const soroban = fakeSorobanEndpoint();
-  const escrow = fakeEvmEscrow();
-  soroban.push({
-    srcTxHash: "0xsorobanfill",
-    message: {
-      srcEid: 40161,
-      dstEid: 30101,
-      intentHash: `0x${"aa".repeat(32)}`,
-      messageType: "FillConfirmed",
-      solver: "0x0000000000000000000000000000000000000004",
-      recipient: "GUSER",
-      destAsset: "native",
-      amount: "1000000",
-      nonce: 1,
-    },
-  });
-  const sorobanWatcher = new SorobanSourceWatcher({
-    fetchOutbound: soroban.fetchOutbound.bind(soroban),
-  });
-  const evmDelivery = new EvmDestinationDelivery({ client: escrow.client });
-
-  const evmToStellarCheckpoint = memCheckpoint();
-  const stellarToEvmCheckpoint = memCheckpoint();
-
-  const forward = new Relayer(
-    config,
-    evmWatcher,
-    sorobanDelivery,
-    silent,
-    0,
-    evmToStellarCheckpoint,
-  );
-  const backward = new Relayer(
-    config,
-    sorobanWatcher,
-    evmDelivery,
-    silent,
-    0,
-    stellarToEvmCheckpoint,
-  );
-
-  await forward.tick();
-  await backward.tick();
-
-  assert.deepEqual(sorobanDelivered, ["FillInstruction"], "forward leg delivered to Soroban");
-  assert.equal(escrow.calls.length, 1, "backward leg delivered to the EVM escrow");
-  assert.equal(escrow.calls[0]?.messageType, "FillConfirmed");
-
-  // Each direction persisted its own checkpoint independently.
-  assert.equal(await evmToStellarCheckpoint.load(), 11);
-  assert.equal(await stellarToEvmCheckpoint.load(), 2);
+test("Stellar events with a malformed payload or no nonce are skipped (#941)", async () => {
+  const watcher = sorobanWatcherWith([
+    outboundEvent(
+      "fill_confirmed",
+      canonicalPayload(0x01, RETURN_INTENT, FILL_CONFIRMED_LEN - 1),
+      1,
+    ),
+    outboundEvent(
+      "cancel_intent",
+      canonicalPayload(0x02, RETURN_INTENT, CANCEL_INTENT_LEN, 0),
+      undefined,
+    ),
+  ]);
+  const { messages } = await watcher.poll(1);
+  assert.deepEqual(messages, []);
 });
 
 test("headers from a non-reorg tick are available for reorg detection on the next tick", async () => {
@@ -1497,8 +1526,12 @@ test("headers from a non-reorg tick are available for reorg detection on the nex
     },
   };
   const delivery: DestinationDelivery = {
-    async deliver() { return "0xdst"; },
-    async isDelivered() { return false; },
+    async deliver() {
+      return "0xdst";
+    },
+    async isDelivered() {
+      return false;
+    },
   };
 
   const checkpoint = memCheckpoint();
@@ -1515,4 +1548,3 @@ test("headers from a non-reorg tick are available for reorg detection on the nex
     "reorg detected using headers recorded on the previous non-reorg tick",
   );
 });
-

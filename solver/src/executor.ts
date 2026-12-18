@@ -15,6 +15,8 @@ import {
   createWalletClient,
   http,
   type Hex,
+  type PublicClient,
+  type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
@@ -104,6 +106,8 @@ export function deriveEvmAddress(privateKey: Hex): `0x${string}` {
  */
 function isContractFunctionRevertedError(err: unknown): boolean {
   if (err instanceof ContractFunctionRevertedError) return true;
+  // Match by name too: viem's error class can be duplicated across packages.
+  if (err instanceof Error && err.name === "ContractFunctionRevertedError") return true;
   if (err instanceof BaseError) {
     return err.walk((e) => e instanceof ContractFunctionRevertedError) !== null;
   }
@@ -247,6 +251,26 @@ export { MIN_FILL_HEADROOM_SECS };
  * Handles idempotent retries: before re-filling, queries current status
  * to avoid double-fills.
  */
+/** Inputs for one escrow `lock` attempt, shared by the lock steps. */
+interface LockRequest {
+  readonly account: ReturnType<typeof privateKeyToAccount>;
+  readonly publicClient: PublicClient;
+  readonly walletClient: WalletClient;
+  readonly signature: Hex;
+  readonly contractIntent: {
+    user: `0x${string}`;
+    destination: string;
+    sourceChainId: bigint;
+    sourceAsset: `0x${string}`;
+    sourceAmount: bigint;
+    destAsset: string;
+    minDestAmount: bigint;
+    deadline: bigint;
+    nonce: bigint;
+    preferredSolver: `0x${string}`;
+  };
+}
+
 export class Executor {
   private readonly evmRpcUrl: string;
   private readonly sorobanRpcUrl: string;
@@ -276,7 +300,7 @@ export class Executor {
 
   constructor(config: ExecutorConfig, logger: Logger = console) {
     if (!config) {
-      throw new Error("Executor requires an ExecutorConfig");
+      throw new Error("Executor config is required: pass an ExecutorConfig");
     }
     this.evmRpcUrl = config.evmRpcUrl;
     this.sorobanRpcUrl = config.sorobanRpcUrl;
@@ -351,7 +375,7 @@ export class Executor {
 
     // ── Stage 1: lock ──────────────────────────────────────────────────────
     if (stage === "lock") {
-      const existing = await this.getLock(hash);
+      const existing = await this.readExistingLock(hash);
       if (existing && existing.user !== ZERO_ADDRESS) {
         const account = privateKeyToAccount(this.evmPrivateKey);
         if (existing.solver.toLowerCase() !== account.address.toLowerCase()) {
@@ -441,7 +465,7 @@ export class Executor {
    * Read `locks(intentHash)` from the EVM escrow. Returns `undefined` when no
    * lock exists (user is the zero address).
    */
-  private async getLock(intentHash: Hex): Promise<EscrowLock | undefined> {
+  protected async readExistingLock(intentHash: Hex): Promise<EscrowLock | undefined> {
     // Delegate to the SDK's escrow client, which decodes the full 8-field
     // `locks(bytes32)` getter. Hand-decoding it here previously read `asset`
     // as `released`.
@@ -486,7 +510,7 @@ export class Executor {
     const cutoff = deadline - BigInt(this.minFillHeadroomSecs);
 
     for (;;) {
-      const variant = await this.readStatus(hash);
+      const variant = await this.readIntentStatus(hash);
       // Registered (Locked), or already past registration (Filled/ConfirmationSent).
       if (variant === "Locked" || variant === "Filled" || variant === "ConfirmationSent") return;
       if (variant === "Cancelled") {
@@ -538,7 +562,7 @@ export class Executor {
    * `undefined` means the intent is not registered at all.
    */
   private async isSettled(intentHash: Hex): Promise<boolean> {
-    const status = await this.readStatus(intentHash);
+    const status = await this.readIntentStatus(intentHash);
     return status === "Filled" || status === "ConfirmationSent";
   }
 
@@ -547,7 +571,7 @@ export class Executor {
    * returned enum variant, or `null` when the intent is not registered or the
    * simulation fails.
    */
-  private async readStatus(intentHash: Hex): Promise<IntentStatusName | null> {
+  protected async readIntentStatus(intentHash: Hex): Promise<IntentStatusName | null> {
     const rpc = this.rpc;
     // A view simulation does not need a real sequence number, so use a
     // zero-sequence source account instead of a getAccount round-trip. This
@@ -573,8 +597,16 @@ export class Executor {
       return null;
     }
 
-    const status = decodeIntentStatus(simulated.result.retval);
-    return status === undefined ? null : INTENT_STATUS_NAMES[status];
+    return this.decodeStatus(simulated.result.retval) ?? null;
+  }
+
+  /**
+   * Decode a `status(intent_hash)` return value to its variant name. Returns
+   * `undefined` for a void (not registered) or unrecognised discriminant.
+   */
+  decodeStatus(retval: xdr.ScVal): IntentStatusName | undefined {
+    const status = decodeIntentStatus(retval);
+    return status === undefined ? undefined : INTENT_STATUS_NAMES[status];
   }
 
   /**
@@ -591,64 +623,111 @@ export class Executor {
     const { intent, signature } = signed;
 
     const account = privateKeyToAccount(this.evmPrivateKey);
-
-    const publicClient = createPublicClient({
-      transport: http(this.evmRpcUrl),
-    });
-
-    const walletClient = createWalletClient({
-      account,
-      transport: http(this.evmRpcUrl),
-    });
+    const publicClient = createPublicClient({ transport: http(this.evmRpcUrl) });
+    const walletClient = createWalletClient({ account, transport: http(this.evmRpcUrl) });
 
     // Convert the SDK intent to the contract tuple format expected by the ABI.
-    const contractIntent = {
-      user: intent.user,
-      destination: intent.destination,
-      sourceChainId: BigInt(intent.sourceChainId),
-      sourceAsset: intent.sourceAsset,
-      sourceAmount: BigInt(intent.sourceAmount),
-      destAsset: intent.destAsset,
-      minDestAmount: BigInt(intent.minDestAmount),
-      deadline: BigInt(intent.deadline),
-      nonce: BigInt(intent.nonce),
-      preferredSolver: intent.preferredSolver,
+    const req: LockRequest = {
+      account,
+      publicClient,
+      walletClient,
+      signature,
+      contractIntent: {
+        user: intent.user,
+        destination: intent.destination,
+        sourceChainId: BigInt(intent.sourceChainId),
+        sourceAsset: intent.sourceAsset,
+        sourceAmount: BigInt(intent.sourceAmount),
+        destAsset: intent.destAsset,
+        minDestAmount: BigInt(intent.minDestAmount),
+        deadline: BigInt(intent.deadline),
+        nonce: BigInt(intent.nonce),
+        preferredSolver: intent.preferredSolver,
+      },
     };
 
-    // Quote the LayerZero fee. The contract returns the native token amount
-    // that must accompany the lock() call as msg.value.
-    const nativeFee = (await publicClient.readContract({
-      address: this.escrowAddress,
-      abi: ESCROW_ABI,
-      functionName: "quoteFee",
-      args: [contractIntent, account.address],
-    })) as bigint;
+    // Simulation happens before anything is broadcast: a failure here moved no
+    // capital, so it is a definite failure and the reservation can be released.
+    let nativeFee: bigint;
+    try {
+      nativeFee = await this.simulateLock(req);
+    } catch (err) {
+      throw new DefiniteFailureError(
+        `escrow lock simulation failed: ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err },
+      );
+    }
 
     let txHash: Hex;
     try {
-      txHash = await walletClient.writeContract({
-        account,
-        chain: null, // chain is resolved from the RPC endpoint
-        address: this.escrowAddress,
-        abi: ESCROW_ABI,
-        functionName: "lock",
-        args: [contractIntent, signature],
-        value: nativeFee,
-      });
+      txHash = await this.sendLockTransaction(req, nativeFee);
     } catch (err) {
-      // A revert surfaced by writeContract happens during simulation, before
-      // broadcast: no capital moved, so the reservation can be released.
-      if (isContractFunctionRevertedError(err)) {
-        throw new DefiniteFailureError("escrow lock reverted", { cause: err });
+      // A revert reported while broadcasting happened before the transaction
+      // landed, so the capital never moved. Timeouts and other errors stay
+      // indefinite: the lock may still land.
+      if (!(err instanceof DefiniteFailureError) && isContractFunctionRevertedError(err)) {
+        throw new DefiniteFailureError(
+          `escrow lock reverted: ${err instanceof Error ? err.message : String(err)}`,
+          { cause: err },
+        );
       }
       throw err;
     }
-
-    // Wait for the transaction to be included in a block.
-    const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+    const receipt = await this.waitForLockReceipt(req, txHash);
+    // A reverted receipt means the lock never took effect on-chain. Treating it
+    // as a plain error would retry a lock that is already known to have failed.
+    if (receipt.status !== "success") {
+      throw new DefiniteFailureError(`escrow lock transaction ${txHash} reverted on-chain`);
+    }
     const gasWei = (receipt.gasUsed ?? 0n) * (receipt.effectiveGasPrice ?? 0n);
 
     return { txHash, gasWei, lzFeeWei: nativeFee };
+  }
+
+  /**
+   * Quote the LayerZero fee and simulate `lock`, returning the native fee that
+   * must accompany the call as `msg.value`. Overridable so each step of the lock
+   * can be exercised on its own.
+   */
+  protected async simulateLock(req: LockRequest): Promise<bigint> {
+    // The contract returns the native token amount that must accompany lock().
+    const nativeFee = (await req.publicClient.readContract({
+      address: this.escrowAddress,
+      abi: ESCROW_ABI,
+      functionName: "quoteFee",
+      args: [req.contractIntent, req.account.address],
+    })) as bigint;
+
+    await req.publicClient.simulateContract({
+      account: req.account,
+      address: this.escrowAddress,
+      abi: ESCROW_ABI,
+      functionName: "lock",
+      args: [req.contractIntent, req.signature],
+      value: nativeFee,
+    });
+    return nativeFee;
+  }
+
+  /** Broadcast the lock transaction and return its hash. */
+  protected async sendLockTransaction(req: LockRequest, nativeFee: bigint): Promise<Hex> {
+    return req.walletClient.writeContract({
+      account: req.account,
+      chain: null, // chain is resolved from the RPC endpoint
+      address: this.escrowAddress,
+      abi: ESCROW_ABI,
+      functionName: "lock",
+      args: [req.contractIntent, req.signature],
+      value: nativeFee,
+    });
+  }
+
+  /** Wait for the lock transaction to be included in a block. */
+  protected async waitForLockReceipt(
+    req: LockRequest,
+    txHash: Hex,
+  ): Promise<{ status: string; gasUsed?: bigint; effectiveGasPrice?: bigint }> {
+    return req.publicClient.waitForTransactionReceipt({ hash: txHash });
   }
 
   /**
