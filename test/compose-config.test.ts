@@ -45,7 +45,7 @@ test("relayer and solver sign for the same network the stellar service runs", ()
 
 test("relayer and solver point Soroban RPC at the /rpc path", () => {
   assert.match(
-    String(service("relayer").environment?.PERIHELION_STELLAR_RPC_URL),
+    String(service("relayer").environment?.PERIHELION_SOROBAN_RPC_URL),
     /^http:\/\/stellar:8000\/rpc$/,
   );
   assert.match(
@@ -95,7 +95,7 @@ test("escrow address is required, not defaulted to an Anvil account", () => {
 });
 
 test("settlement contract ids are required, not hard-coded to an undeployed contract", () => {
-  assert.match(String(service("relayer").environment?.PERIHELION_SETTLEMENT_CONTRACT), REQUIRED);
+  assert.match(String(service("relayer").environment?.PERIHELION_SETTLEMENT_CONTRACT_ID), REQUIRED);
   assert.match(String(service("solver").environment?.PERIHELION_SETTLEMENT_CONTRACT_ID), REQUIRED);
   assert.doesNotMatch(RAW, /CA7QYNF7SOWQ3GLR4CIDVXIUCMEOBEEUHW5C33ATIO5Q5TR3LYAQHRJS/);
 });

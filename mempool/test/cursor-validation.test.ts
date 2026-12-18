@@ -114,7 +114,10 @@ test("issue #740: valid cursor from previous page works", async () => {
   // Get first page
   const firstRes = await fetch(`${BASE}/intents?limit=1`);
   assert.equal(firstRes.status, 200);
-  const firstPage = (await firstRes.json()) as { records: Array<{ hash: string }>; nextCursor?: string };
+  const firstPage = (await firstRes.json()) as {
+    records: Array<{ hash: string }>;
+    nextCursor?: string;
+  };
 
   assert.ok(firstPage.nextCursor, "first page should have nextCursor when more records exist");
 

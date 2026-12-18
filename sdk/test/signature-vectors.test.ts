@@ -32,7 +32,7 @@ import type { Intent, Hex } from "../src/types.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const VECTORS_PATH = path.resolve(
   __dirname,
-  "../../contracts/shared/wire-vectors/signature-vectors.json"
+  "../../contracts/shared/wire-vectors/signature-vectors.json",
 );
 
 interface SigVectorFile {
@@ -67,19 +67,19 @@ const file: SigVectorFile = JSON.parse(readFileSync(VECTORS_PATH, "utf-8"));
 
 const domain = perihelionDomain(
   file.domain.chainId,
-  file.domain.verifyingContract as `0x${string}`
+  file.domain.verifyingContract as `0x${string}`,
 );
 
 const intent: Intent = {
-  user:            file.intent.user as `0x${string}`,
-  destination:     file.intent.destination,
-  sourceChainId:   file.intent.sourceChainId,
-  sourceAsset:     file.intent.sourceAsset as `0x${string}`,
-  sourceAmount:    file.intent.sourceAmount,
-  destAsset:       file.intent.destAsset,
-  minDestAmount:   file.intent.minDestAmount,
-  deadline:        file.intent.deadline,
-  nonce:           file.intent.nonce,
+  user: file.intent.user as `0x${string}`,
+  destination: file.intent.destination,
+  sourceChainId: file.intent.sourceChainId,
+  sourceAsset: file.intent.sourceAsset as `0x${string}`,
+  sourceAmount: file.intent.sourceAmount,
+  destAsset: file.intent.destAsset,
+  minDestAmount: file.intent.minDestAmount,
+  deadline: file.intent.deadline,
+  nonce: file.intent.nonce,
   preferredSolver: file.intent.preferredSolver as `0x${string}`,
 };
 
@@ -101,13 +101,13 @@ for (const vector of file.vectors) {
       assert.equal(
         result,
         true,
-        `vector '${vector.id}' should be accepted but verifyIntent returned false`
+        `vector '${vector.id}' should be accepted but verifyIntent returned false`,
       );
     } else {
       assert.equal(
         result,
         false,
-        `vector '${vector.id}' should be rejected but verifyIntent returned true`
+        `vector '${vector.id}' should be rejected but verifyIntent returned true`,
       );
     }
   });

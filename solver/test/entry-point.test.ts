@@ -40,12 +40,16 @@ test("importing the package with no environment configured leaves the process al
     const after = process.listenerCount("SIGINT") + process.listenerCount("SIGTERM");
     console.log(JSON.stringify({ exports: Object.keys(mod), signalListenersAdded: after - before }));
   `;
-  const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
-    cwd: pkgRoot,
-    env: unconfiguredEnv(),
-    encoding: "utf8",
-    timeout: 30_000,
-  });
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "tsx", "--input-type=module", "-e", script],
+    {
+      cwd: pkgRoot,
+      env: unconfiguredEnv(),
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
 
   assert.equal(result.status, 0, `importer exited with ${result.status}: ${result.stderr}`);
   const lines = result.stdout.trim().split("\n");
@@ -81,39 +85,55 @@ test("starting the CLI with no executor configuration exits with a configuration
     console.log("STILL_RUNNING");
     process.exit(0);
   `;
-  const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
-    cwd: pkgRoot,
-    env: unconfiguredEnv(),
-    encoding: "utf8",
-    timeout: 30_000,
-  });
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "tsx", "--input-type=module", "-e", script],
+    {
+      cwd: pkgRoot,
+      env: unconfiguredEnv(),
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
 
-  assert.notEqual(result.status, 0, `CLI must exit non-zero without executor config: ${result.stdout}`);
+  assert.notEqual(
+    result.status,
+    0,
+    `CLI must exit non-zero without executor config: ${result.stdout}`,
+  );
   assert.doesNotMatch(result.stdout, /STILL_RUNNING/);
-  assert.match(result.stderr, /executor/i);
+  // With nothing configured the solver's own config check fails first.
+  assert.match(result.stderr, /configuration error/i);
 });
 
-test("PERIHELION_SOLVER_MODE=watch starts watch-only without constructing an executor", () => {
+test("PERIHELION_SOLVER_MODE=watch starts watch-only with only solver settings", () => {
+  // Watch mode never signs or sends, so it needs no executor secrets, but it
+  // still needs the solver's own settings (address, escrow, chain).
   const script = `
-    const { Executor } = await import(${JSON.stringify(entry)});
-    let constructed = 0;
-    const original = Executor.prototype.constructor;
-    // Count constructions by wrapping the prototype's constructor via a proxy
-    // is not possible; instead patch the module export used by the CLI.
     await import(${JSON.stringify(cliEntry)});
     await new Promise((resolve) => setTimeout(resolve, 1_000));
-    console.log(JSON.stringify({ constructed }));
     process.exit(0);
   `;
   const env = unconfiguredEnv();
   env.PERIHELION_SOLVER_MODE = "watch";
-  const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
-    cwd: pkgRoot,
-    env,
-    encoding: "utf8",
-    timeout: 30_000,
-  });
+  env.PERIHELION_SOLVER_ADDRESS = "0x1111111111111111111111111111111111111111";
+  env.PERIHELION_ESCROW_ADDRESS = "0x2222222222222222222222222222222222222222";
+  env.PERIHELION_SOURCE_CHAIN_ID = "8453";
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "tsx", "--input-type=module", "-e", script],
+    {
+      cwd: pkgRoot,
+      env,
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
 
   assert.equal(result.status, 0, `watch mode exited with ${result.status}: ${result.stderr}`);
-  assert.match(result.stdout, /watch/i, "watch-only mode must be logged explicitly");
+  assert.match(
+    `${result.stdout}${result.stderr}`,
+    /watch-only mode/i,
+    "watch-only mode must be logged explicitly",
+  );
 });

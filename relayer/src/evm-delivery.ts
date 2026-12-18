@@ -12,7 +12,14 @@ import {
   type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import type { DestinationDelivery, Message, MessageType } from "./types.js";
+import {
+  messageKeyString,
+  type BridgeMessage,
+  type DestinationDelivery,
+  type MessageKey,
+  type MessageType,
+  type PendingMessage,
+} from "./types.js";
 
 /**
  * Minimal ABI for the mock LayerZero endpoint used on development networks.
@@ -56,20 +63,6 @@ const MOCK_ENDPOINT_ABI = [
   },
 ] as const satisfies Abi;
 
-/**
- * ABI fragment for the escrow's delivery-marker read. The escrow's `lzReceive`
- * is only ever called by a LayerZero endpoint, never by the relayer's EOA.
- */
-const ESCROW_ABI = [
-  {
-    type: "function",
-    name: "isDelivered",
-    stateMutability: "view",
-    inputs: [{ name: "guid", type: "bytes32" }],
-    outputs: [{ name: "", type: "bool" }],
-  },
-] as const satisfies Abi;
-
 export interface EvmDestinationDeliveryConfig {
   /** JSON-RPC URL for the EVM network hosting the escrow. */
   rpcUrl: string;
@@ -96,8 +89,7 @@ export interface EvmDestinationDeliveryConfig {
 
 const MAX_UINT32 = 0xffff_ffff;
 const BYTES32_RE = /^0x[0-9a-fA-F]{64}$/;
-const ZERO_BYTES32: Hex =
-  "0x0000000000000000000000000000000000000000000000000000000000000000";
+const ZERO_BYTES32: Hex = "0x0000000000000000000000000000000000000000000000000000000000000000";
 
 /**
  * Rejects a delivery config that lacks the origin fields or endpoint address.
@@ -113,7 +105,11 @@ function validateDeliveryConfig(config: EvmDestinationDeliveryConfig): void {
       `EvmDestinationDelivery: srcEid must be an integer in 1..${MAX_UINT32}, got: ${String(config.srcEid)}`,
     );
   }
-  if (!config.srcSender || !BYTES32_RE.test(config.srcSender) || config.srcSender === ZERO_BYTES32) {
+  if (
+    !config.srcSender ||
+    !BYTES32_RE.test(config.srcSender) ||
+    config.srcSender === ZERO_BYTES32
+  ) {
     throw new Error(
       `EvmDestinationDelivery: srcSender must be a non-zero 0x-prefixed bytes32, got: ${String(config.srcSender)}`,
     );
@@ -134,6 +130,12 @@ export class EvmDestinationDelivery implements DestinationDelivery {
   private readonly account: ReturnType<typeof privateKeyToAccount>;
   private readonly config: EvmDestinationDeliveryConfig;
   private readonly confirmations: number;
+  /**
+   * Keys of messages this process has delivered. The message key carries no
+   * payload, so the endpoint cannot be queried by payload hash here; this set
+   * stops in-session retries from re-submitting a delivered message.
+   */
+  private readonly delivered = new Set<string>();
 
   constructor(config: EvmDestinationDeliveryConfig) {
     validateDeliveryConfig(config);
@@ -149,55 +151,29 @@ export class EvmDestinationDelivery implements DestinationDelivery {
     });
   }
 
-  /**
-   * Returns true when the message has already been delivered to the escrow.
-   * Used by the relayer's replay guard so a restart does not double-deliver.
-   */
-  async isDelivered(message: Message): Promise<boolean> {
-    const guid = this.guidFor(message);
-
-    if (this.config.mockEndpointAddress) {
-      try {
-        return await this.publicClient.readContract({
-          address: this.config.mockEndpointAddress,
-          abi: MOCK_ENDPOINT_ABI,
-          functionName: "delivered",
-          args: [
-            this.config.dstEid ?? 0,
-            this.config.escrowAddress,
-            this.payloadHash(message),
-          ],
-        });
-      } catch {
-        // Fall through to the escrow-side check below.
-      }
-    }
-
-    try {
-      return await this.publicClient.readContract({
-        address: this.config.escrowAddress,
-        abi: ESCROW_ABI,
-        functionName: "isDelivered",
-        args: [guid],
-      });
-    } catch {
-      // If neither contract exposes a delivery marker, treat as not delivered
-      // so the relayer attempts delivery; the escrow itself is idempotent.
-      return false;
-    }
+  /** True when this process has already delivered the message. */
+  async isDelivered(key: MessageKey): Promise<boolean> {
+    return this.delivered.has(messageKeyString(key));
   }
 
-  /**
-   * Delivers a single message to the EVM escrow. Returns the transaction hash.
-   */
-  async deliver(message: Message): Promise<Hash> {
-    if (!this.isOutboundType(message.type)) {
-      throw new Error(
-        `EvmDestinationDelivery cannot deliver message type ${message.type}`,
-      );
+  /** Delivers a single message to the EVM escrow. Returns the transaction hash. */
+  async deliver(pending: PendingMessage): Promise<string> {
+    const message = pending.message;
+    if (!this.isOutboundType(message.messageType)) {
+      throw new Error(`EvmDestinationDelivery cannot deliver message type ${message.messageType}`);
     }
 
-    return this.deliverViaMockEndpoint(this.encodePayload(message));
+    const hash = await this.deliverViaEndpoint(message.rawPayload);
+    this.delivered.add(
+      messageKeyString({
+        srcEid: message.srcEid,
+        dstEid: message.dstEid,
+        intentHash: message.intentHash,
+        messageType: message.messageType,
+        nonce: message.nonce,
+      }),
+    );
+    return hash;
   }
 
   private isOutboundType(type: MessageType): boolean {
@@ -220,47 +196,20 @@ export class EvmDestinationDelivery implements DestinationDelivery {
     });
     return hash;
   }
+}
 
-  /**
-   * Returns the message bytes the escrow's `lzReceive` expects.
-   *
-   * The payload is delivered unchanged: it already carries the protocol
-   * version byte and message type (`version(0x01) | type | body`), and the
-   * escrow rejects anything else with `UnknownVersion` or `MalformedPayload`.
-   * The GUID travels separately as the `lzReceive` `_guid` argument.
-   */
-  private encodePayload(message: Message): Hex {
-    const guid = this.guidFor(message).slice(2);
-    const typeByte = this.typeCode(message.type).toString(16).padStart(2, "0");
-    const body = message.payload.startsWith("0x")
-      ? message.payload.slice(2)
-      : message.payload;
-    return `0x${guid}${typeByte}${body}` as Hex;
+/**
+ * Returns the GUID a delivered message is known by: the message's own GUID when
+ * it is a valid non-zero 32-byte value, otherwise {@link messageGuid} over its
+ * type and canonical payload.
+ */
+export function guidForMessage(
+  message: Pick<BridgeMessage, "messageType" | "rawPayload" | "guid">,
+): Hex {
+  if (message.guid && /^0x[0-9a-fA-F]{64}$/.test(message.guid) && !/^0x0{64}$/.test(message.guid)) {
+    return message.guid;
   }
-
-  private typeCode(type: MessageType): number {
-    return outboundTypeCode(type);
-  }
-
-  /**
-   * Returns the message's GUID: the explicit id when one is set, otherwise
-   * {@link messageGuid} over the message type and body.
-   */
-  private guidFor(message: Message): Hex {
-    if (message.guid && message.guid.startsWith("0x") && message.guid.length === 66) {
-      return message.guid as Hex;
-    }
-    return this.payloadHash(message);
-  }
-
-  /** keccak256 over the raw payload bytes, as a 32-byte hex value. */
-  private payloadHash(message: Message): Hex {
-    return messageGuid(message.type, this.bodyOf(message));
-  }
-
-  private bodyOf(message: Message): Hex {
-    return (message.payload.startsWith("0x") ? message.payload : `0x${message.payload}`) as Hex;
-  }
+  return messageGuid(message.messageType, message.rawPayload);
 }
 
 /**

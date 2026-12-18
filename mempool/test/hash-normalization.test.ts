@@ -82,11 +82,7 @@ test("issue #743: PATCH with uppercase hash normalizes and updates the record", 
     body: JSON.stringify({ status: "settled" }),
   });
 
-  assert.equal(
-    patchRes.status,
-    200,
-    "PATCH with uppercase hash should succeed (case-insensitive)",
-  );
+  assert.equal(patchRes.status, 200, "PATCH with uppercase hash should succeed (case-insensitive)");
   const body = (await patchRes.json()) as { status?: string };
   assert.equal(body.status, "settled", "status should be updated to settled");
 
@@ -156,11 +152,7 @@ test("issue #743: PATCH with unknown but well-formed hash returns 404", async ()
     body: JSON.stringify({ status: "settled" }),
   });
 
-  assert.equal(
-    patchRes.status,
-    404,
-    "unknown but well-formed hash should return 404, not 400",
-  );
+  assert.equal(patchRes.status, 404, "unknown but well-formed hash should return 404, not 400");
   const body = (await patchRes.json()) as { error?: string };
   assert.ok(body.error, "response should contain error message");
 });

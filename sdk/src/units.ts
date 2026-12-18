@@ -79,7 +79,10 @@ export function fromSmallestUnits(smallest: string, decimals: number): string {
   assertValidDecimals(decimals, "fromSmallestUnits");
   const trimmed = smallest.trim();
   if (!/^-?\d+$/.test(trimmed)) {
-    throw new PerihelionValidationError(`fromSmallestUnits: invalid amount "${smallest}"`, "smallest");
+    throw new PerihelionValidationError(
+      `fromSmallestUnits: invalid amount "${smallest}"`,
+      "smallest",
+    );
   }
   const negative = trimmed.startsWith("-");
   const abs = negative ? BigInt(trimmed.slice(1)) : BigInt(trimmed);

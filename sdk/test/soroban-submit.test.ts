@@ -7,7 +7,7 @@ import {
   Operation,
   TransactionBuilder,
   type Account,
-  type SorobanRpc,
+  type rpc as SorobanRpc,
 } from "@stellar/stellar-sdk";
 import {
   escalateInclusionFee,

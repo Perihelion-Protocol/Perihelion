@@ -192,6 +192,33 @@ const PACKET_SENT_EVENT_ABI = [
   },
 ] as const;
 
+/**
+ * Escrow refund events, as declared in PerihelionEscrow.sol:
+ *   Refunded(bytes32 indexed intentHash, address indexed user, uint256 amount, uint8 reason)
+ *   RefundedLocalTimeout(bytes32 indexed intentHash, address indexed user, uint256 amount)
+ */
+const REFUND_EVENT_ABIS = [
+  {
+    type: "event",
+    name: "Refunded",
+    inputs: [
+      { name: "intentHash", type: "bytes32", indexed: true },
+      { name: "user", type: "address", indexed: true },
+      { name: "amount", type: "uint256", indexed: false },
+      { name: "reason", type: "uint8", indexed: false },
+    ],
+  },
+  {
+    type: "event",
+    name: "RefundedLocalTimeout",
+    inputs: [
+      { name: "intentHash", type: "bytes32", indexed: true },
+      { name: "user", type: "address", indexed: true },
+      { name: "amount", type: "uint256", indexed: false },
+    ],
+  },
+] as const;
+
 /** Offset of the nonce field within the encoded LayerZero packet header. */
 const PACKET_NONCE_OFFSET = 1;
 /** Width of the nonce field within the encoded LayerZero packet header. */
@@ -227,6 +254,11 @@ export interface EVMSourceWatcherConfig {
    * The counter is strictly increasing and never returns `0`.
    */
   nonceCounter?: NonceCounter;
+  /**
+   * Called once for each `Refunded` / `RefundedLocalTimeout` event observed on
+   * the escrow. A failing callback is logged and does not stop the scan.
+   */
+  onRefund?: (observation: EvmRefundObservation) => void | Promise<void>;
 }
 
 /**
@@ -262,6 +294,8 @@ export class EVMSourceWatcher implements SourceWatcher {
   private readonly transactionFetchTimeoutMs = 10_000;
   /** In-memory fallback counter used when no persisted counter is configured. */
   private readonly fallbackNonces = new Map<string, bigint>();
+  /** Last block covered by the refund scan; `null` until the first scan completes. */
+  private lastRefundScanBlock: number | null = null;
 
   constructor(private readonly config: EVMSourceWatcherConfig) {
     this.client = createPublicClient({
@@ -271,9 +305,7 @@ export class EVMSourceWatcher implements SourceWatcher {
     this.logger = config.logger ?? noopLogger;
   }
 
-  async poll(
-    fromBlock: number,
-  ): Promise<{
+  async poll(fromBlock: number): Promise<{
     messages: PendingMessage[];
     head: number;
     headHash?: string;
@@ -643,7 +675,7 @@ export class EVMSourceWatcher implements SourceWatcher {
       recipient: destination,
       destAsset: destAsset,
       amount: minDestAmount.toString(),
-      deadline: deadline.toString(),
+      deadline,
       nonce: 0,
       rawPayload: canonicalFillInstruction(
         intentHash,
@@ -654,54 +686,6 @@ export class EVMSourceWatcher implements SourceWatcher {
         minDestAmount,
         deadline,
       ),
-    };
-
-    return {
-      message,
-      srcTxHash: log.transactionHash ?? "",
-      srcBlock: Number(log.blockNumber),
-    };
-  }
-
-  /**
-   * Decode a single `CancelIntent` event log into a `PendingMessage`.
-   *
-   * The cancellation `reason` code is decoded from the non-indexed event data
-   * and carried on the `BridgeMessage` so delivery records the true cause
-   * rather than a hard-coded default.
-   */
-  decodeCancelIntentLog(log: Log): PendingMessage | null {
-    if (!log.blockNumber) return null;
-
-    // topics[0] = event sig, [1] = intentHash, [2] = solver, [3] = user
-    const topics = log.topics as Hex[];
-    if (!topics || topics.length < 4) return null;
-
-    const intentHash = topics[1] as Hex; // bytes32
-    const solver = ("0x" + topics[2]?.slice(26)) as Hex; // address from 32-byte word
-
-    let reason: number;
-    try {
-      const [reasonValue] = decodeAbiParameters(CANCEL_INTENT_DATA_PARAMS, log.data);
-      reason = Number(reasonValue);
-    } catch {
-      return null;
-    }
-
-    const nonce = Number(log.logIndex ?? 0);
-
-    const message: BridgeMessage = {
-      srcEid: this.config.sourceEid,
-      dstEid: this.config.stellarEid,
-      intentHash: intentHash,
-      messageType: "CancelInstruction",
-      solver: solver,
-      recipient: "",
-      destAsset: "",
-      amount: "0",
-      nonce,
-      reason,
-      rawPayload: "0x",
     };
 
     return {

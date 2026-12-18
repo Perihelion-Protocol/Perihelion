@@ -132,7 +132,16 @@ function refundClient(lock: Lock | undefined, blockTimestamp: bigint) {
         return encodeFunctionResult({
           abi: ESCROW_ABI,
           functionName: "locks",
-          result: [l.solver, l.user, l.asset, l.amount, l.minDestAmount, l.deadline, l.released, l.refunded],
+          result: [
+            l.solver,
+            l.user,
+            l.asset,
+            l.amount,
+            l.minDestAmount,
+            l.deadline,
+            l.released,
+            l.refunded,
+          ],
         });
       }
       throw new Error(`unexpected RPC ${method}`);
@@ -229,9 +238,9 @@ interface AnvilEscrow {
   publicClient: PublicClient;
   walletClient: WalletClient;
   escrow: Address;
-  rpc(method: string, params: unknown[]): Promise<unknown>;
+  rpc: (method: string, params: unknown[]) => Promise<unknown>;
   /** Write locks[hash] directly, packing fields per the compiler's storage layout. */
-  seedLock(hash: Hex, lock: Lock): Promise<void>;
+  seedLock: (hash: Hex, lock: Lock) => Promise<void>;
   /** Write a top-level `mapping(address => uint256)` entry, e.g. totalLocked. */
   setAddressMapping(label: string, key: Address, value: bigint): Promise<void>;
 }
@@ -247,7 +256,9 @@ async function withAnvilEscrow(fn: (env: AnvilEscrow) => Promise<void>): Promise
     return entry;
   };
   const mappingSlot = (keyType: "bytes32" | "address", key: Hex, slot: string) =>
-    BigInt(keccak256(encodeAbiParameters([{ type: keyType }, { type: "uint256" }], [key, BigInt(slot)])));
+    BigInt(
+      keccak256(encodeAbiParameters([{ type: keyType }, { type: "uint256" }], [key, BigInt(slot)])),
+    );
 
   const port = 20000 + Math.floor(Math.random() * 20000);
   const anvil = spawn("anvil", ["--port", String(port), "--silent"], { stdio: "ignore" });
@@ -259,7 +270,11 @@ async function withAnvilEscrow(fn: (env: AnvilEscrow) => Promise<void>): Promise
     const rpc = (method: string, params: unknown[]) =>
       publicClient.request({ method: method as never, params: params as never });
     const setStorage = (address: Address, slot: bigint, value: bigint) =>
-      rpc("anvil_setStorageAt", [address, numberToHex(slot, { size: 32 }), numberToHex(value, { size: 32 })]);
+      rpc("anvil_setStorageAt", [
+        address,
+        numberToHex(slot, { size: 32 }),
+        numberToHex(value, { size: 32 }),
+      ]);
 
     for (let i = 0; ; i++) {
       try {
@@ -282,7 +297,9 @@ async function withAnvilEscrow(fn: (env: AnvilEscrow) => Promise<void>): Promise
       bytecode,
       args: [endpoint, 30148],
     });
-    const { contractAddress: escrow } = await publicClient.waitForTransactionReceipt({ hash: deployHash });
+    const { contractAddress: escrow } = await publicClient.waitForTransactionReceipt({
+      hash: deployHash,
+    });
     assert.ok(escrow);
 
     await fn({
@@ -323,100 +340,105 @@ test("getLock returns the stored lock from a deployed escrow (Anvil)", ANVIL_SKI
   });
 });
 
-test("refundStatus agrees with cancelExpired on a deployed escrow (Anvil)", ANVIL_SKIP, async () => {
-  await withAnvilEscrow(async (env) => {
-    const { publicClient, walletClient, escrow, rpc } = env;
-    const client = new PerihelionEscrowClient(publicClient, walletClient, escrow);
+test(
+  "refundStatus agrees with cancelExpired on a deployed escrow (Anvil)",
+  ANVIL_SKIP,
+  async () => {
+    await withAnvilEscrow(async (env) => {
+      const { publicClient, walletClient, escrow, rpc } = env;
+      const client = new PerihelionEscrowClient(publicClient, walletClient, escrow);
 
-    // Stand-in asset: any call returns ABI `true`, which is all _safeTransfer checks.
-    const asset = "0x00000000000000000000000000000000000a55e7" as Address;
-    await rpc("anvil_setCode", [asset, "0x600160005260206000f3"]);
+      // Stand-in asset: any call returns ABI `true`, which is all _safeTransfer checks.
+      const asset = "0x00000000000000000000000000000000000a55e7" as Address;
+      await rpc("anvil_setCode", [asset, "0x600160005260206000f3"]);
 
-    const mineAt = async (timestamp: bigint) => {
-      await rpc("evm_setNextBlockTimestamp", [numberToHex(timestamp)]);
-      await rpc("evm_mine", []);
-    };
+      const mineAt = async (timestamp: bigint) => {
+        await rpc("evm_setNextBlockTimestamp", [numberToHex(timestamp)]);
+        await rpc("evm_mine", []);
+      };
 
-    // What cancelExpired does when executed in the context of `blockNumber`.
-    const simulateCancel = async (hash: Hex, blockNumber: bigint): Promise<string> => {
-      try {
-        await publicClient.simulateContract({
+      // What cancelExpired does when executed in the context of `blockNumber`.
+      const simulateCancel = async (hash: Hex, blockNumber: bigint): Promise<string> => {
+        try {
+          await publicClient.simulateContract({
+            account: walletClient.account!,
+            address: escrow,
+            abi: ESCROW_ABI,
+            functionName: "cancelExpired",
+            args: [hash],
+            blockNumber,
+          });
+          return "ok";
+        } catch (err) {
+          const reverted =
+            err instanceof BaseError
+              ? err.walk((e) => e instanceof ContractFunctionRevertedError)
+              : undefined;
+          if (reverted instanceof ContractFunctionRevertedError && reverted.data?.errorName) {
+            return reverted.data.errorName;
+          }
+          throw err;
+        }
+      };
+
+      // Send cancelExpired for real (fixed gas, so a revert is mined rather than
+      // rejected at estimation) and report the receipt status.
+      const sendCancel = async (hash: Hex) => {
+        const tx = await walletClient.writeContract({
           account: walletClient.account!,
+          chain: foundry,
           address: escrow,
           abi: ESCROW_ABI,
           functionName: "cancelExpired",
           args: [hash],
-          blockNumber,
+          gas: 500_000n,
         });
-        return "ok";
-      } catch (err) {
-        const reverted = err instanceof BaseError
-          ? err.walk((e) => e instanceof ContractFunctionRevertedError)
-          : undefined;
-        if (reverted instanceof ContractFunctionRevertedError && reverted.data?.errorName) {
-          return reverted.data.errorName;
-        }
-        throw err;
-      }
-    };
+        return (await publicClient.waitForTransactionReceipt({ hash: tx })).status;
+      };
 
-    // Send cancelExpired for real (fixed gas, so a revert is mined rather than
-    // rejected at estimation) and report the receipt status.
-    const sendCancel = async (hash: Hex) => {
-      const tx = await walletClient.writeContract({
-        account: walletClient.account!,
-        chain: foundry,
-        address: escrow,
-        abi: ESCROW_ABI,
-        functionName: "cancelExpired",
-        args: [hash],
-        gas: 500_000n,
-      });
-      return (await publicClient.waitForTransactionReceipt({ hash: tx })).status;
-    };
+      const assertAgrees = async (hash: Hex, expected: string) => {
+        const status = await client.refundStatus(hash);
+        const simulated = await simulateCancel(hash, status.blockNumber);
+        assert.equal(simulated, expected);
+        assert.equal(status.refundable, simulated === "ok");
+        assert.equal(status.reason, simulated === "ok" ? undefined : simulated);
+        assert.equal(await client.isRefundable(hash), status.refundable);
+        return status;
+      };
 
-    const assertAgrees = async (hash: Hex, expected: string) => {
-      const status = await client.refundStatus(hash);
-      const simulated = await simulateCancel(hash, status.blockNumber);
-      assert.equal(simulated, expected);
-      assert.equal(status.refundable, simulated === "ok");
-      assert.equal(status.reason, simulated === "ok" ? undefined : simulated);
-      assert.equal(await client.isRefundable(hash), status.refundable);
-      return status;
-    };
+      const now = (await publicClient.getBlock()).timestamp;
+      const grace = await client.confirmationGrace();
+      const lock: Lock = { ...LOCK, asset, deadline: now + 600n, released: false, refunded: false };
+      await env.setAddressMapping("totalLocked", asset, lock.amount * 2n);
 
-    const now = (await publicClient.getBlock()).timestamp;
-    const grace = await client.confirmationGrace();
-    const lock: Lock = { ...LOCK, asset, deadline: now + 600n, released: false, refunded: false };
-    await env.setAddressMapping("totalLocked", asset, lock.amount * 2n);
+      // 1. Unknown intent.
+      await assertAgrees(("0x" + "cd".repeat(32)) as Hex, "NotLocked");
+      assert.equal(await sendCancel(("0x" + "cd".repeat(32)) as Hex), "reverted");
 
-    // 1. Unknown intent.
-    await assertAgrees(("0x" + "cd".repeat(32)) as Hex, "NotLocked");
-    assert.equal(await sendCancel(("0x" + "cd".repeat(32)) as Hex), "reverted");
+      // 2. Live lock before deadline + grace, then a real call one second short.
+      await env.seedLock(INTENT_HASH, lock);
+      const early = await assertAgrees(INTENT_HASH, "DeadlineNotPassed");
+      assert.equal(early.refundableAt, lock.deadline + grace);
+      await mineAt(lock.deadline + grace - 2n);
+      await assertAgrees(INTENT_HASH, "DeadlineNotPassed");
+      await rpc("evm_setNextBlockTimestamp", [numberToHex(lock.deadline + grace - 1n)]);
+      assert.equal(await sendCancel(INTENT_HASH), "reverted");
 
-    // 2. Live lock before deadline + grace, then a real call one second short.
-    await env.seedLock(INTENT_HASH, lock);
-    const early = await assertAgrees(INTENT_HASH, "DeadlineNotPassed");
-    assert.equal(early.refundableAt, lock.deadline + grace);
-    await mineAt(lock.deadline + grace - 2n);
-    await assertAgrees(INTENT_HASH, "DeadlineNotPassed");
-    await rpc("evm_setNextBlockTimestamp", [numberToHex(lock.deadline + grace - 1n)]);
-    assert.equal(await sendCancel(INTENT_HASH), "reverted");
+      // 3. At exactly deadline + grace the check flips, and the real call succeeds.
+      await mineAt(lock.deadline + grace);
+      await assertAgrees(INTENT_HASH, "ok");
+      assert.equal(await sendCancel(INTENT_HASH), "success");
 
-    // 3. At exactly deadline + grace the check flips, and the real call succeeds.
-    await mineAt(lock.deadline + grace);
-    await assertAgrees(INTENT_HASH, "ok");
-    assert.equal(await sendCancel(INTENT_HASH), "success");
+      // 4. Now refunded: finalized, and a second call reverts.
+      const after = await assertAgrees(INTENT_HASH, "AlreadyFinalized");
+      assert.equal(after.lock?.refunded, true);
+      assert.equal(await sendCancel(INTENT_HASH), "reverted");
 
-    // 4. Now refunded: finalized, and a second call reverts.
-    const after = await assertAgrees(INTENT_HASH, "AlreadyFinalized");
-    assert.equal(after.lock?.refunded, true);
-    assert.equal(await sendCancel(INTENT_HASH), "reverted");
-
-    // 5. A released lock long past its deadline is still not refundable.
-    const releasedHash = ("0x" + "ef".repeat(32)) as Hex;
-    await env.seedLock(releasedHash, { ...lock, released: true });
-    await assertAgrees(releasedHash, "AlreadyFinalized");
-    assert.equal(await sendCancel(releasedHash), "reverted");
-  });
-});
+      // 5. A released lock long past its deadline is still not refundable.
+      const releasedHash = ("0x" + "ef".repeat(32)) as Hex;
+      await env.seedLock(releasedHash, { ...lock, released: true });
+      await assertAgrees(releasedHash, "AlreadyFinalized");
+      assert.equal(await sendCancel(releasedHash), "reverted");
+    });
+  },
+);

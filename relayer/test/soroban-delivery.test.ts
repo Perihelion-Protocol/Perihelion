@@ -196,13 +196,20 @@ const RAW_PAYLOAD = `0x${"07".repeat(90)}` as const;
 test("deliveryGuid is a non-zero 32-byte value derived per message", () => {
   const guid = deliveryGuid({ srcEid: 40_000, nonce: 7, rawPayload: RAW_PAYLOAD });
   assert.equal(guid.length, 32);
-  assert.ok(guid.some((byte) => byte !== 0), "GUID must not be all zeros");
+  assert.ok(
+    guid.some((byte) => byte !== 0),
+    "GUID must not be all zeros",
+  );
 });
 
 test("deliveryGuid differs across nonces and payloads", () => {
   const base = deliveryGuid({ srcEid: 40_000, nonce: 7, rawPayload: RAW_PAYLOAD });
   const nextNonce = deliveryGuid({ srcEid: 40_000, nonce: 8, rawPayload: RAW_PAYLOAD });
-  const otherPayload = deliveryGuid({ srcEid: 40_000, nonce: 7, rawPayload: `0x${"08".repeat(90)}` });
+  const otherPayload = deliveryGuid({
+    srcEid: 40_000,
+    nonce: 7,
+    rawPayload: `0x${"08".repeat(90)}`,
+  });
   assert.notDeepEqual(base, nextNonce);
   assert.notDeepEqual(base, otherPayload);
 });

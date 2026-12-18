@@ -6,7 +6,7 @@
  */
 
 import {
-  SorobanRpc,
+  rpc as SorobanRpc,
   TransactionBuilder,
   Keypair,
   Contract,
@@ -59,7 +59,6 @@ export function deliveryGuid(message: {
 import {
   CANCEL_INTENT_LENGTH,
   FILL_INSTRUCTION_LENGTH,
-  type BridgeMessage,
   type PendingMessage,
   type MessageKey,
 } from "./types.js";

@@ -1,15 +1,7 @@
 // SPDX-License-Identifier: MIT
-import {
-  Address,
-  Contract,
-  Keypair,
-  nativeToScVal,
-  rpc,
-  scValToNative,
-  xdr,
-} from "@stellar/stellar-sdk";
-
-import type { PendingMessage, SourceWatcher } from "./types.js";
+import { Contract, Keypair, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { CANCEL_INTENT_LENGTH, FILL_CONFIRMED_LENGTH } from "@perihelion/sdk";
+import type { BridgeMessage, PendingMessage, SourceWatcher } from "./types.js";
 import { MessageType } from "./types.js";
 
 /**
@@ -34,6 +26,10 @@ export interface SorobanSourceWatcherConfig {
   startLedger?: number;
   /** Maximum number of ledgers to scan per poll. */
   maxLedgersPerPoll?: number;
+  /** LayerZero endpoint id of the Stellar side (message origin). */
+  sourceEid: number;
+  /** LayerZero endpoint id of the EVM side (message destination). */
+  destinationEid: number;
 }
 
 /**
@@ -41,12 +37,14 @@ export interface SorobanSourceWatcherConfig {
  * the mock endpoint standing in for LayerZero).
  */
 interface OutboundMessageEvent {
-  /** Message type discriminator, e.g. `FillConfirmed` or `CancelIntent`. */
+  /** Message type discriminator: `FillConfirmed` or `CancelIntent`. */
   messageType: MessageType;
-  /** Intent identifier the message refers to. */
-  intentId: string;
-  /** Raw payload bytes carried by the message. */
+  /** Intent hash (bytes32, 0x-prefixed) the message refers to. */
+  intentHash: `0x${string}`;
+  /** Canonical protocol payload bytes carried by the message. */
   payload: Uint8Array;
+  /** LayerZero transport nonce carried by the event. */
+  nonce: number;
   /** Ledger sequence the event was observed in. */
   ledger: number;
   /** Transaction hash the event was observed in. */
@@ -77,53 +75,36 @@ export class SorobanSourceWatcher implements SourceWatcher {
     this.server = new rpc.Server(config.rpcUrl, {
       allowHttp: config.rpcUrl.startsWith("http://"),
     });
-    this.contractId =
-      config.mockEndpointContractId ?? config.settlementContractId;
+    this.contractId = config.mockEndpointContractId ?? config.settlementContractId;
     this.maxLedgersPerPoll = config.maxLedgersPerPoll ?? 100;
   }
 
   /**
-   * Poll the source contract for outbound messages starting at `fromLedger`.
-   *
-   * Returns the decoded messages along with the ledger to resume from on the
-   * next poll. The returned checkpoint is always `latestLedger + 1` so that
-   * subsequent polls do not re-scan already-processed ledgers.
+   * Poll the source contract for outbound messages from `fromBlock` (a ledger
+   * sequence, inclusive). `head` is the latest ledger, so the relayer's cursor
+   * advances past everything scanned.
    */
-  async poll(
-    fromLedger?: number,
-  ): Promise<{ messages: PendingMessage[]; nextLedger: number }> {
+  async poll(fromBlock: number): Promise<{ messages: PendingMessage[]; head: number }> {
     const latest = await this.server.getLatestLedger();
     const latestLedger = latest.sequence;
 
-    const startLedger = this.resolveStartLedger(fromLedger, latestLedger);
+    const startLedger = this.resolveStartLedger(fromBlock, latestLedger);
     if (startLedger > latestLedger) {
-      return { messages: [], nextLedger: latestLedger + 1 };
+      return { messages: [], head: latestLedger };
     }
 
-    const endLedger = Math.min(
-      latestLedger,
-      startLedger + this.maxLedgersPerPoll - 1,
-    );
+    const endLedger = Math.min(latestLedger, startLedger + this.maxLedgersPerPoll - 1);
 
     const events = await this.fetchEvents(startLedger, endLedger);
-    const decoded = events
+    const messages = events
       .map((event) => this.decodeEvent(event))
-      .filter((event): event is OutboundMessageEvent => event !== undefined);
+      .filter((event): event is OutboundMessageEvent => event !== undefined)
+      .map((event) => this.toPendingMessage(event));
 
-    const messages = decoded.map((event) => this.toPendingMessage(event));
-
-    // If we did not reach the tip, resume right after the scanned window;
-    // otherwise jump past the latest ledger.
-    const nextLedger =
-      endLedger < latestLedger ? endLedger + 1 : latestLedger + 1;
-
-    return { messages, nextLedger };
+    return { messages, head: latestLedger };
   }
 
-  private resolveStartLedger(
-    fromLedger: number | undefined,
-    latestLedger: number,
-  ): number {
+  private resolveStartLedger(fromLedger: number | undefined, latestLedger: number): number {
     if (fromLedger !== undefined && fromLedger > 0) {
       return fromLedger;
     }
@@ -146,10 +127,9 @@ export class SorobanSourceWatcher implements SourceWatcher {
       },
     ];
 
-    // @stellar/stellar-sdk 12 has no `endLedger` request field, so the window
-    // is bounded client-side: RPC returns events from `startLedger` onward and
-    // anything above `endLedger` is dropped here, before the caller advances
-    // its cursor to `endLedger + 1`.
+    // The RPC request has no end-ledger field, so the window is bounded
+    // client-side: anything above `endLedger` is dropped here, before the
+    // caller advances its cursor.
     const response = await this.server.getEvents({
       startLedger,
       filters,
@@ -164,135 +144,93 @@ export class SorobanSourceWatcher implements SourceWatcher {
    *
    * Supports two layouts:
    *  - The mock endpoint's `PacketSent`-style event, whose topics are
-   *    `["packet_sent", messageType]` and whose value is the payload bytes.
+   *    `["packet_sent", messageType]` and whose value is a map carrying the
+   *    `payload` bytes and the `nonce`.
    *  - The settlement contract's own event, whose topics are
-   *    `[messageType, intentId]` and whose value is the payload bytes.
+   *    `[messageType, intentHash]` and whose value carries the payload and nonce.
    *
-   * Returns `undefined` for events that do not represent an outbound message.
+   * Returns `undefined` for events that do not represent a well-formed outbound
+   * message.
    */
-  private decodeEvent(
-    event: rpc.Api.EventResponse,
-  ): OutboundMessageEvent | undefined {
+  private decodeEvent(event: rpc.Api.EventResponse): OutboundMessageEvent | undefined {
     const topics = (event.topic ?? []).map((topic) => this.safeScValToNative(topic));
     if (topics.length === 0) {
       return undefined;
     }
-
     const value = this.safeScValToNative(event.value);
 
-    // Mock endpoint layout: ["packet_sent", messageType, intentId?]
-    if (topics[0] === "packet_sent" || topics[0] === "PacketSent") {
-      const messageType = this.parseMessageType(topics[1]);
-      if (messageType === undefined) {
-        return undefined;
-      }
-      const intentId = this.extractIntentId(topics[2], value);
-      const payload = this.extractPayload(value);
-      if (intentId === undefined || payload === undefined) {
-        return undefined;
-      }
-      return {
-        messageType,
-        intentId,
-        payload,
-        ledger: event.ledger,
-        txHash: event.txHash,
-      };
-    }
-
-    // Settlement contract layout: [messageType, intentId]
-    const messageType = this.parseMessageType(topics[0]);
+    const isMockLayout = topics[0] === "packet_sent" || topics[0] === "PacketSent";
+    const typeTopic = isMockLayout ? topics[1] : topics[0];
+    const messageType = this.parseMessageType(typeTopic);
     if (messageType === undefined) {
       return undefined;
     }
-    const intentId = this.extractIntentId(topics[1], value);
+
     const payload = this.extractPayload(value);
-    if (intentId === undefined || payload === undefined) {
+    if (payload === undefined) {
       return undefined;
     }
+    const decoded = this.parseCanonicalPayload(payload, messageType);
+    if (decoded === undefined) {
+      return undefined;
+    }
+    const nonce = this.extractNonce(value);
+    if (nonce === undefined) {
+      return undefined;
+    }
+
     return {
       messageType,
-      intentId,
+      intentHash: decoded.intentHash,
       payload,
+      nonce,
       ledger: event.ledger,
       txHash: event.txHash,
     };
   }
 
   private parseMessageType(raw: unknown): MessageType | undefined {
-    if (raw === undefined || raw === null) {
+    if (typeof raw !== "string") {
       return undefined;
     }
-    if (typeof raw === "number") {
-      return this.messageTypeFromDiscriminant(raw);
-    }
-    if (typeof raw === "string") {
-      const normalized = raw.toLowerCase();
-      if (normalized === "fillconfirmed" || normalized === "fill_confirmed") {
-        return MessageType.FillConfirmed;
-      }
-      if (normalized === "cancelintent" || normalized === "cancel_intent") {
-        return MessageType.CancelIntent;
-      }
-      if (normalized === "locked") {
-        return MessageType.Locked;
-      }
-    }
+    const normalized = raw.toLowerCase().replace(/_/g, "");
+    if (normalized === "fillconfirmed") return MessageType.FillConfirmed;
+    if (normalized === "cancelintent") return MessageType.CancelIntent;
     return undefined;
   }
 
-  private messageTypeFromDiscriminant(value: number): MessageType | undefined {
-    switch (value) {
-      case MessageType.Locked:
-        return MessageType.Locked;
-      case MessageType.FillConfirmed:
-        return MessageType.FillConfirmed;
-      case MessageType.CancelIntent:
-        return MessageType.CancelIntent;
-      default:
-        return undefined;
+  /**
+   * Check a canonical outbound payload and read its intent hash.
+   *
+   * Layout: version (1, 0x01) | type (1) | intentHash (32) | …; the cancel
+   * reason is the byte at offset 34 of a `CancelIntent` payload. Returns
+   * `undefined` when the length or type byte does not match `messageType`.
+   */
+  private parseCanonicalPayload(
+    payload: Uint8Array,
+    messageType: MessageType,
+  ): { intentHash: `0x${string}`; reason?: number } | undefined {
+    const expectedLength =
+      messageType === MessageType.CancelIntent ? CANCEL_INTENT_LENGTH : FILL_CONFIRMED_LENGTH;
+    const expectedType = messageType === MessageType.CancelIntent ? 0x02 : 0x01;
+    if (payload.length !== expectedLength || payload[0] !== 0x01 || payload[1] !== expectedType) {
+      return undefined;
     }
+    const intentHash = `0x${Buffer.from(payload.subarray(2, 34)).toString("hex")}` as `0x${string}`;
+    if (messageType === MessageType.CancelIntent) {
+      return { intentHash, reason: payload[34] };
+    }
+    return { intentHash };
   }
 
-  private extractIntentId(
-    topicValue: unknown,
-    value: unknown,
-  ): string | undefined {
-    const fromTopic = this.coerceIntentId(topicValue);
-    if (fromTopic !== undefined) {
-      return fromTopic;
-    }
-    if (value && typeof value === "object") {
+  private extractNonce(value: unknown): number | undefined {
+    if (value && typeof value === "object" && !(value instanceof Uint8Array)) {
       const record = value as Record<string, unknown>;
-      const fromValue =
-        this.coerceIntentId(record.intentId) ??
-        this.coerceIntentId(record.intent_id) ??
-        this.coerceIntentId(record.id);
-      if (fromValue !== undefined) {
-        return fromValue;
+      const raw = record.nonce;
+      if (typeof raw === "bigint" || typeof raw === "number") {
+        const nonce = Number(raw);
+        return Number.isSafeInteger(nonce) && nonce > 0 ? nonce : undefined;
       }
-    }
-    return undefined;
-  }
-
-  private coerceIntentId(raw: unknown): string | undefined {
-    if (raw === undefined || raw === null) {
-      return undefined;
-    }
-    if (typeof raw === "string") {
-      return raw;
-    }
-    if (typeof raw === "bigint") {
-      return raw.toString();
-    }
-    if (typeof raw === "number") {
-      return raw.toString();
-    }
-    if (raw instanceof Uint8Array) {
-      return Buffer.from(raw).toString("hex");
-    }
-    if (raw instanceof Address) {
-      return raw.toString();
     }
     return undefined;
   }
@@ -334,48 +272,33 @@ export class SorobanSourceWatcher implements SourceWatcher {
     return Uint8Array.from(Buffer.from(normalized, "hex"));
   }
 
-  private toPendingMessage(event: OutboundMessageEvent): PendingMessage {
-    const base: PendingMessage = {
-      type: event.messageType,
-      intentId: event.intentId,
-      payload: event.payload,
-      sourceLedger: event.ledger,
-      sourceTxHash: event.txHash,
-    };
-
-    if (event.messageType === MessageType.CancelIntent) {
-      const reason = this.decodeCancellationReason(event.payload);
-      if (reason !== undefined) {
-        base.cancellationReason = reason;
-      }
-    }
-
-    return base;
-  }
-
   /**
-   * Decode the cancellation reason carried in a `CancelIntent` payload.
-   *
-   * The settlement contract encodes the reason as a single UTF-8 string in the
-   * payload. If the payload is empty or not valid UTF-8, `undefined` is
-   * returned and the delivery layer falls back to a default reason.
+   * Build the relayer message for a decoded outbound event. Return-leg messages
+   * are delivered by their canonical payload, so the descriptive fields that only
+   * apply to a FillInstruction are left empty.
    */
-  private decodeCancellationReason(payload: Uint8Array): string | undefined {
-    if (payload.length === 0) {
-      return undefined;
-    }
-    try {
-      const decoded = Buffer.from(payload).toString("utf8");
-      // Reject payloads that contain control characters, which indicates the
-      // bytes are not a plain UTF-8 reason string.
-      // eslint-disable-next-line no-control-regex
-      if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(decoded)) {
-        return undefined;
-      }
-      return decoded;
-    } catch {
-      return undefined;
-    }
+  private toPendingMessage(event: OutboundMessageEvent): PendingMessage {
+    const message: BridgeMessage = {
+      srcEid: this.config.sourceEid,
+      dstEid: this.config.destinationEid,
+      intentHash: event.intentHash,
+      messageType: event.messageType,
+      solver: "0x",
+      recipient: "",
+      destAsset: "",
+      amount: "0",
+      nonce: event.nonce,
+      deadline: 0n,
+      rawPayload: `0x${Buffer.from(event.payload).toString("hex")}`,
+      ...(event.messageType === MessageType.CancelIntent
+        ? { reason: this.parseCanonicalPayload(event.payload, event.messageType)?.reason }
+        : {}),
+    };
+    return {
+      message,
+      srcTxHash: event.txHash,
+      srcBlock: event.ledger,
+    };
   }
 
   private safeScValToNative(value: xdr.ScVal | undefined): unknown {
@@ -393,15 +316,10 @@ export class SorobanSourceWatcher implements SourceWatcher {
    * Build a read-only simulation of a contract call. Exposed for tests and for
    * callers that need to inspect contract state alongside event polling.
    */
-  async simulateRead(
-    method: string,
-    args: xdr.ScVal[] = [],
-  ): Promise<unknown> {
+  async simulateRead(method: string, args: xdr.ScVal[] = []): Promise<unknown> {
     const source = this.config.sourceKeypair;
     if (source === undefined) {
-      throw new Error(
-        "SorobanSourceWatcher.simulateRead requires a sourceKeypair",
-      );
+      throw new Error("SorobanSourceWatcher.simulateRead requires a sourceKeypair");
     }
 
     const contract = new Contract(this.config.settlementContractId);

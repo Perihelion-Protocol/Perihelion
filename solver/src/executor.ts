@@ -18,7 +18,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
-  SorobanRpc,
+  rpc as SorobanRpc,
   TransactionBuilder,
   Keypair,
   Contract,
@@ -116,6 +116,11 @@ function isContractFunctionRevertedError(err: unknown): boolean {
 export interface ExecutorConfig {
   /** EVM RPC URL (Ethereum, Base, etc.) */
   readonly evmRpcUrl: string;
+  /**
+   * Solver address derived from `evmPrivateKey` (set by `loadExecutorConfig`
+   * when PERIHELION_SOLVER_ADDRESS was verified against the key).
+   */
+  readonly solverAddress?: `0x${string}`;
   /** Soroban RPC URL */
   readonly sorobanRpcUrl: string;
   /** EVM private key (hex-encoded with 0x prefix) */
@@ -325,6 +330,11 @@ export class Executor {
 
     // Check if already filled (idempotency)
     const status = await this.checkFillStatus(hash);
+    if (status.unknown) {
+      // Without the probe we cannot tell a fresh intent from one already filled,
+      // so proceeding could double-fill. Stop and let the next tick retry.
+      throw new Error(`idempotency probe failed for intent ${hash}; refusing to proceed`);
+    }
     if (status.filled && status.settlementTx) {
       this.logger.info("intent already settled, skipping", { hash });
       await this.setStage(hash, "done");
@@ -505,8 +515,12 @@ export class Executor {
         // intent hash as the idempotency marker.
         return { filled: true, settlementTx: intentHash };
       }
-    } catch {
-      // Query failure is not fatal; proceed with fill attempt.
+    } catch (err) {
+      this.logger.warn("idempotency probe failed; refusing to proceed", {
+        intentHash,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return { filled: false, unknown: true };
     }
     return { filled: false };
   }
@@ -689,8 +703,7 @@ export class Executor {
     // Quote the LayerZero fee for the FillConfirmed message and add the
     // configured safety buffer.
     const quotedFee = await this.quoteFillConfirmedFee(intent.sourceChainId);
-    const lzFee =
-      quotedFee + this.lzFeeBufferStroops + (quotedFee * this.lzFeeBufferBps) / 10_000n;
+    const lzFee = quotedFee + this.lzFeeBufferStroops + (quotedFee * this.lzFeeBufferBps) / 10_000n;
 
     const args = [
       solverStellar,

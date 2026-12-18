@@ -45,6 +45,16 @@ export interface RelayerConfig {
   readonly checkpointFile: string;
   /** Path of the JSON file that persists dead-lettered messages. */
   readonly deadLetterFile: string;
+  /** Path of the JSON file that persists the Stellar → EVM relay cursor and nonces. */
+  readonly returnCheckpointFile: string;
+  /** Path of the JSON file that persists dead-lettered Stellar → EVM messages. */
+  readonly returnDeadLetterFile: string;
+  /**
+   * Settings for the Stellar → EVM (return) leg. Absent unless all three
+   * `PERIHELION_RELAYER_*` return-leg variables are set; the return leg is then
+   * not started and the forward leg runs alone.
+   */
+  readonly returnLeg?: ReturnLegConfig;
   /** TCP port of the health / readiness / metrics server. Defaults to 8080. */
   readonly healthPort: number;
   /** Interface the health server binds to. Defaults to 127.0.0.1. */
@@ -69,6 +79,16 @@ export interface RelayerConfig {
    * start in `"dev"` mode when {@link stellarNetwork} is Pubnet.
    */
   readonly allowEndpointImpersonation: boolean;
+}
+
+/** Delivery settings for the Stellar → EVM leg (development endpoint path). */
+export interface ReturnLegConfig {
+  /** Private key of the account that submits deliveries to the EVM escrow. */
+  readonly evmPrivateKey: `0x${string}`;
+  /** Address of the LayerZero (mock) endpoint whose `deliver` reaches the escrow. */
+  readonly endpointAddress: `0x${string}`;
+  /** Stellar settlement sender as a non-zero bytes32, carried in the LayerZero origin. */
+  readonly srcSender: `0x${string}`;
 }
 
 /** Supported relayer operating modes. */
@@ -295,6 +315,43 @@ export function loadConfig(
   const checkpointFile = env.PERIHELION_CHECKPOINT_FILE || "./.perihelion-relayer-checkpoint.json";
   const deadLetterFile =
     env.PERIHELION_DEAD_LETTER_FILE || "./.perihelion-relayer-dead-letter.json";
+  const returnCheckpointFile =
+    env.PERIHELION_RETURN_CHECKPOINT_FILE || "./.perihelion-relayer-return-checkpoint.json";
+  const returnDeadLetterFile =
+    env.PERIHELION_RETURN_DEAD_LETTER_FILE || "./.perihelion-relayer-return-dead-letter.json";
+
+  const returnLegVars = [
+    "PERIHELION_RELAYER_EVM_PRIVATE_KEY",
+    "PERIHELION_RELAYER_ENDPOINT_ADDRESS",
+    "PERIHELION_RELAYER_SRC_SENDER",
+  ] as const;
+  const returnLegSet = returnLegVars.filter((key) => (env[key] ?? "").trim() !== "");
+  let returnLeg: ReturnLegConfig | undefined;
+  if (returnLegSet.length > 0 && returnLegSet.length < returnLegVars.length) {
+    errors.push(
+      `the return leg needs all of ${returnLegVars.join(", ")}; missing: ${returnLegVars
+        .filter((key) => !returnLegSet.includes(key))
+        .join(", ")}`,
+    );
+  } else if (returnLegSet.length === returnLegVars.length) {
+    const evmPrivateKey = env.PERIHELION_RELAYER_EVM_PRIVATE_KEY!.trim();
+    const endpointAddress = env.PERIHELION_RELAYER_ENDPOINT_ADDRESS!.trim();
+    const srcSender = env.PERIHELION_RELAYER_SRC_SENDER!.trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(evmPrivateKey)) {
+      errors.push("PERIHELION_RELAYER_EVM_PRIVATE_KEY must be a 0x-prefixed 32-byte hex key");
+    }
+    if (!/^0x[0-9a-fA-F]{40}$/.test(endpointAddress)) {
+      errors.push("PERIHELION_RELAYER_ENDPOINT_ADDRESS must be a 0x-prefixed 20-byte address");
+    }
+    if (!/^0x[0-9a-fA-F]{64}$/.test(srcSender) || /^0x0{64}$/.test(srcSender)) {
+      errors.push("PERIHELION_RELAYER_SRC_SENDER must be a non-zero 0x-prefixed bytes32");
+    }
+    returnLeg = {
+      evmPrivateKey: evmPrivateKey as `0x${string}`,
+      endpointAddress: endpointAddress as `0x${string}`,
+      srcSender: srcSender as `0x${string}`,
+    };
+  }
 
   const healthPort = Number(env.PERIHELION_HEALTH_PORT ?? 8080);
   if (!Number.isInteger(healthPort) || healthPort < 1 || healthPort > 65_535) {
@@ -384,6 +441,9 @@ export function loadConfig(
     txTimeoutSeconds,
     checkpointFile,
     deadLetterFile,
+    returnCheckpointFile,
+    returnDeadLetterFile,
+    returnLeg,
     healthPort,
     healthHost,
     metricsToken,

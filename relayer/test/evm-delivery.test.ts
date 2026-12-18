@@ -12,7 +12,9 @@ const ENDPOINT = "0x1111111111111111111111111111111111111111" as const;
 const ESCROW = "0x2222222222222222222222222222222222222222" as const;
 const SRC_SENDER = `0x${"ab".repeat(32)}` as const;
 
-function validConfig(overrides: Partial<EvmDestinationDeliveryConfig> = {}): EvmDestinationDeliveryConfig {
+function validConfig(
+  overrides: Partial<EvmDestinationDeliveryConfig> = {},
+): EvmDestinationDeliveryConfig {
   return {
     rpcUrl: "http://127.0.0.1:8545",
     privateKey: PRIVATE_KEY,
@@ -44,11 +46,17 @@ describe("EvmDestinationDelivery config validation", () => {
 
   it("rejects a missing or all-zero srcSender", () => {
     assert.throws(
-      () => new EvmDestinationDelivery(validConfig({ srcSender: undefined as unknown as typeof SRC_SENDER })),
+      () =>
+        new EvmDestinationDelivery(
+          validConfig({ srcSender: undefined as unknown as typeof SRC_SENDER }),
+        ),
       /srcSender/,
     );
     assert.throws(
-      () => new EvmDestinationDelivery(validConfig({ srcSender: `0x${"00".repeat(32)}` as typeof SRC_SENDER })),
+      () =>
+        new EvmDestinationDelivery(
+          validConfig({ srcSender: `0x${"00".repeat(32)}` as typeof SRC_SENDER }),
+        ),
       /srcSender/,
     );
   });

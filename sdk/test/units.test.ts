@@ -40,7 +40,8 @@ test("fromSmallestUnits rejects malformed input with a clear, named error (not a
   for (const bad of ["1.5", "abc", "", "0x1", "1_000", "--1", "1-"]) {
     assert.throws(
       () => fromSmallestUnits(bad, 6),
-      (err: unknown) => err instanceof Error && !(err instanceof SyntaxError) && /invalid amount/.test(err.message),
+      (err: unknown) =>
+        err instanceof Error && !(err instanceof SyntaxError) && /invalid amount/.test(err.message),
       `expected a clear error for ${JSON.stringify(bad)}`,
     );
   }
@@ -105,13 +106,13 @@ test("evmAddressToBytes32 zero-pads the first 12 bytes and copies the address in
     assert.equal(out[i], 0, `byte ${i} should be zero`);
   }
   const expectedTail = Buffer.from(addr.slice(2), "hex");
-  assert.deepEqual(out.subarray(12), expectedTail);
+  assert.deepEqual(Buffer.from(out.subarray(12)), expectedTail);
 });
 
 test("evmAddressToBytes32 produces the golden vector for 0x...aa", () => {
   const out = evmAddressToBytes32("0x00000000000000000000000000000000000000aa");
   assert.equal(
-    "0x" + out.toString("hex"),
+    "0x" + Buffer.from(out).toString("hex"),
     "0x00000000000000000000000000000000000000000000000000000000000000aa",
   );
 });
@@ -126,7 +127,7 @@ test("evmAddressToBytes32 matches the solver_evm word in the shared wire vector"
   const solverWord = vector.subarray(34, 66);
   const addr = "0x" + solverWord.subarray(12).toString("hex");
   const out = evmAddressToBytes32(addr);
-  assert.deepEqual(out, solverWord);
+  assert.deepEqual(Buffer.from(out), solverWord);
   // Sanity: the upper 12 bytes must be zero, as the EVM decoder requires.
   assert.deepEqual(solverWord.subarray(0, 12), Buffer.alloc(12));
 });

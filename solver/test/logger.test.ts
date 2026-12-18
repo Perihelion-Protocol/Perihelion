@@ -8,9 +8,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createLogger as createSharedLogger } from "@perihelion/node-common";
 
-const createLogger = (
-  options: Omit<Parameters<typeof createSharedLogger>[0], "component"> = {},
-) => createSharedLogger({ ...options, component: "solver" });
+const createLogger = (options: Omit<Parameters<typeof createSharedLogger>[0], "component"> = {}) =>
+  createSharedLogger({ ...options, component: "solver" });
 
 function sink(): { lines: string[]; stream: { write(s: string): void } } {
   const lines: string[] = [];

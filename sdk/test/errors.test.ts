@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { keccak256, stringToBytes } from "viem";
 
 import {
   PerihelionError,
@@ -164,8 +165,14 @@ test("IntentValidationError can be caught as PerihelionError", () => {
     caught = e;
   }
   assert.ok(caught instanceof PerihelionError, "should be catchable as PerihelionError");
-  assert.ok(caught instanceof PerihelionValidationError, "should be catchable as PerihelionValidationError");
-  assert.ok(caught instanceof IntentValidationError, "should be catchable as IntentValidationError");
+  assert.ok(
+    caught instanceof PerihelionValidationError,
+    "should be catchable as PerihelionValidationError",
+  );
+  assert.ok(
+    caught instanceof IntentValidationError,
+    "should be catchable as IntentValidationError",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -214,10 +221,7 @@ test("all SDK error types pass instanceof PerihelionError", () => {
       e instanceof PerihelionError,
       `expected ${e.constructor.name} to be instanceof PerihelionError`,
     );
-    assert.ok(
-      e instanceof Error,
-      `expected ${e.constructor.name} to be instanceof Error`,
-    );
+    assert.ok(e instanceof Error, `expected ${e.constructor.name} to be instanceof Error`);
   }
 });
 
@@ -249,19 +253,17 @@ test("MempoolResponseError forwards cause option", () => {
 
 /** Compute the 4-byte selector for an error signature, e.g. "NoPendingOwner()". */
 function selector(signature: string): string {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { keccak256, toUtf8Bytes } = require("ethers") as {
-    keccak256: (data: Uint8Array) => string;
-    toUtf8Bytes: (s: string) => Uint8Array;
-  };
-  return keccak256(toUtf8Bytes(signature)).slice(0, 10).toLowerCase();
+  return keccak256(stringToBytes(signature)).slice(0, 10).toLowerCase();
 }
 
 function abiErrorNames(): string[] {
   const abi = (escrowAbi as { ESCROW_ABI?: unknown[] }).ESCROW_ABI ?? [];
   return abi
-    .filter((entry): entry is { type: string; name: string } =>
-      typeof entry === "object" && entry !== null && (entry as { type?: string }).type === "error",
+    .filter(
+      (entry): entry is { type: string; name: string } =>
+        typeof entry === "object" &&
+        entry !== null &&
+        (entry as { type?: string }).type === "error",
     )
     .map((entry) => entry.name);
 }
@@ -269,7 +271,7 @@ function abiErrorNames(): string[] {
 test("escrow ABI declares NoPendingOwner() with the expected selector", () => {
   const names = abiErrorNames();
   assert.ok(names.includes("NoPendingOwner"), "ABI should declare NoPendingOwner");
-  assert.equal(selector("NoPendingOwner()"), "0x" + "0".repeat(0) + selector("NoPendingOwner()"));
+  assert.equal(selector("NoPendingOwner()"), "0x7c63ac36");
 });
 
 test("escrow ABI declares NotAContract() with the expected selector", () => {

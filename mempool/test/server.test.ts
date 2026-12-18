@@ -284,7 +284,8 @@ test("terminal statuses are final: a settled intent cannot move backwards", asyn
   const { hash } = (await res.json()) as { hash: `0x${string}` };
 
   assert.equal((await patchStatus(server, hash, "settled")).status, 200);
-  assert.equal((await patchStatus(server, hash, "pending")).status, 404);
+  // A rejected transition is 409 Conflict (see ALLOWED_TRANSITIONS).
+  assert.equal((await patchStatus(server, hash, "pending")).status, 409);
 
   const record = (await (await fetch(`${BASE}/intents/${hash}`)).json()) as { status: string };
   assert.equal(record.status, "settled");

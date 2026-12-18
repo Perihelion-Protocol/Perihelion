@@ -24,12 +24,10 @@ interface Store {
   set(hash: Hex, record: MempoolIntentRecord): void;
   get(hash: Hex): MempoolIntentRecord | undefined;
   all(status?: IntentStatus): MempoolIntentRecord[];
-  list(opts: {
-    status?: IntentStatus;
-    chainId?: number;
-    cursor?: Hex;
-    limit: number;
-  }): { records: MempoolIntentRecord[]; nextCursor?: Hex };
+  list(opts: { status?: IntentStatus; chainId?: number; cursor?: Hex; limit: number }): {
+    records: MempoolIntentRecord[];
+    nextCursor?: Hex;
+  };
   delete(hash: Hex): boolean;
   updateStatus(hash: Hex, status: IntentStatus): boolean;
   evictExpired(now?: number): number;
@@ -62,14 +60,12 @@ class MockPersistentStore implements Store {
     return results;
   }
 
-  list(opts: {
-    status?: IntentStatus;
-    chainId?: number;
-    cursor?: Hex;
-    limit: number;
-  }): { records: MempoolIntentRecord[]; nextCursor?: Hex } {
+  list(opts: { status?: IntentStatus; chainId?: number; cursor?: Hex; limit: number }): {
+    records: MempoolIntentRecord[];
+    nextCursor?: Hex;
+  } {
     const records = this.all(opts.status).filter(
-      (r) => !opts.chainId || r.intent.sourceChainId === opts.chainId
+      (r) => !opts.chainId || r.intent.sourceChainId === opts.chainId,
     );
 
     let start = 0;
@@ -141,12 +137,12 @@ test("Store operations", async (t) => {
     store = new IntentStore();
 
     await t.test("returns undefined for missing record", () => {
-      const result = store.get("0x" + "a".repeat(64) as Hex);
+      const result = store.get(("0x" + "a".repeat(64)) as Hex);
       assert.equal(result, undefined);
     });
 
     await t.test("stores and retrieves records", () => {
-      const hash = "0x" + "b".repeat(64) as Hex;
+      const hash = ("0x" + "b".repeat(64)) as Hex;
       const record: MempoolIntentRecord = {
         hash,
         intent: {
@@ -161,7 +157,7 @@ test("Store operations", async (t) => {
           solver: "0x0000000000000000000000000000000000000000",
           nonce: "0",
         } as any,
-        signature: "0x" + "c".repeat(130) as Hex,
+        signature: ("0x" + "c".repeat(130)) as Hex,
         status: "pending",
         createdAt: Math.floor(Date.now() / 1000),
       };
@@ -172,7 +168,7 @@ test("Store operations", async (t) => {
     });
 
     await t.test("updates record status", () => {
-      const hash = "0x" + "d".repeat(64) as Hex;
+      const hash = ("0x" + "d".repeat(64)) as Hex;
       const record: MempoolIntentRecord = {
         hash,
         intent: {
@@ -187,7 +183,7 @@ test("Store operations", async (t) => {
           solver: "0x0000000000000000000000000000000000000000",
           nonce: "0",
         } as any,
-        signature: "0x" + "e".repeat(130) as Hex,
+        signature: ("0x" + "e".repeat(130)) as Hex,
         status: "pending",
         createdAt: Math.floor(Date.now() / 1000),
       };
@@ -204,7 +200,7 @@ test("Store operations", async (t) => {
     store = new MockPersistentStore();
 
     await t.test("persists records across multiple get/set cycles", () => {
-      const hash = "0x" + "f".repeat(64) as Hex;
+      const hash = ("0x" + "f".repeat(64)) as Hex;
       const record: MempoolIntentRecord = {
         hash,
         intent: {
@@ -219,7 +215,7 @@ test("Store operations", async (t) => {
           solver: "0x0000000000000000000000000000000000000000",
           nonce: "0",
         } as any,
-        signature: "0x" + "1".repeat(130) as Hex,
+        signature: ("0x" + "1".repeat(130)) as Hex,
         status: "pending",
         createdAt: Math.floor(Date.now() / 1000),
       };
@@ -242,7 +238,7 @@ test("Store operations", async (t) => {
     });
 
     await t.test("deletes records", () => {
-      const hash = "0x" + "2".repeat(64) as Hex;
+      const hash = ("0x" + "2".repeat(64)) as Hex;
       const record: MempoolIntentRecord = {
         hash,
         intent: {
@@ -257,7 +253,7 @@ test("Store operations", async (t) => {
           solver: "0x0000000000000000000000000000000000000000",
           nonce: "0",
         } as any,
-        signature: "0x" + "3".repeat(130) as Hex,
+        signature: ("0x" + "3".repeat(130)) as Hex,
         status: "pending",
         createdAt: Math.floor(Date.now() / 1000),
       };

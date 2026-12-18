@@ -62,7 +62,7 @@ export type FeeEstimator = (intent: Intent) => Promise<bigint>;
  */
 const KNOWN_DECIMALS: Record<string, number> = {
   // Stellar (7dp)
-  "native": 7,
+  native: 7,
 };
 
 /**
@@ -98,7 +98,7 @@ export const defaultDecimalsLookup: DecimalsLookup = (assetId: string): number =
     throw new UnsupportedAssetError(
       assetId,
       `[Perihelion] decimals not configured for Soroban contract token "${assetId}". ` +
-      `Configure its decimals in the solver's decimals table.`,
+        `Configure its decimals in the solver's decimals table.`,
     );
   }
   // EVM token address (0x...): decimals vary by token (6dp stablecoins, 18dp
@@ -108,7 +108,7 @@ export const defaultDecimalsLookup: DecimalsLookup = (assetId: string): number =
   throw new UnsupportedAssetError(
     assetId,
     `[Perihelion] decimals not configured for asset "${assetId}". ` +
-    `Provide a DecimalsLookup that returns the correct precision.`,
+      `Provide a DecimalsLookup that returns the correct precision.`,
   );
 };
 
@@ -146,10 +146,7 @@ export interface PricingDeps {
  * Compute the solver's proceeds from an intent in dest-asset smallest units.
  * proceeds = sourceAmount × rate, with decimal normalization applied.
  */
-export async function computeProceeds(
-  intent: Intent,
-  deps: PricingDeps = {},
-): Promise<bigint> {
+export async function computeProceeds(intent: Intent, deps: PricingDeps = {}): Promise<bigint> {
   const decimals = deps.decimalsLookup ?? defaultDecimalsLookup;
   const oracle = deps.priceOracle ?? defaultPriceOracle;
 
@@ -271,19 +268,13 @@ export function escrowSourceNativeCost(
  * diverge from the signing identity. In watch-only mode no key is present and
  * the explicit address is used as-is.
  */
-export function isSolverEligible(
-  preferredSolver: string,
-  solverAddress: Address,
-): boolean {
+export function isSolverEligible(preferredSolver: string, solverAddress: Address): boolean {
   // A malformed `preferredSolver` must not reach `isAddressEqual`, which throws
   // `InvalidAddressError` on invalid input. Treat it as ineligible so the
   // caller produces a terminal skip instead of an escaping exception.
   if (!isAddress(preferredSolver)) return false;
   const preferred = preferredSolver;
-  return (
-    isAddressEqual(preferred, zeroAddress) ||
-    isAddressEqual(preferred, solverAddress)
-  );
+  return isAddressEqual(preferred, zeroAddress) || isAddressEqual(preferred, solverAddress);
 }
 
 /**
@@ -337,7 +328,12 @@ export async function evaluate(
     };
   }
   if (!config.supportedDestAssets.includes(intent.destAsset)) {
-    return { fill: false, code: "unsupported_asset", reason: `unsupported dest asset ${intent.destAsset}`, terminal: true };
+    return {
+      fill: false,
+      code: "unsupported_asset",
+      reason: `unsupported dest asset ${intent.destAsset}`,
+      terminal: true,
+    };
   }
   if (!isSolverEligible(intent.preferredSolver, config.solverAddress)) {
     return { fill: false, code: "reserved", reason: "reserved for another solver", terminal: true };
@@ -355,13 +351,23 @@ export async function evaluate(
     if (err instanceof UnsupportedAssetError) {
       return { fill: false, code: "unsupported_asset", reason: err.message, terminal: true };
     }
-    return { fill: false, code: "pricing_error", reason: `pricing error: ${String(err)}`, terminal: false };
+    return {
+      fill: false,
+      code: "pricing_error",
+      reason: `pricing error: ${String(err)}`,
+      terminal: false,
+    };
   }
 
   // The solver must deliver at least minDestAmount of the dest asset.
   const minOut = BigInt(intent.minDestAmount);
   if (proceeds < minOut) {
-    return { fill: false, code: "below_margin", reason: "cannot meet minDestAmount", terminal: false };
+    return {
+      fill: false,
+      code: "below_margin",
+      reason: "cannot meet minDestAmount",
+      terminal: false,
+    };
   }
 
   // ── profit check ─────────────────────────────────────────────────────────
@@ -369,7 +375,12 @@ export async function evaluate(
   // profitBps = profit * 10_000 / proceeds
   const profit = proceeds - minOut - fees;
   if (profit <= 0n) {
-    return { fill: false, code: "below_margin", reason: "fee-inclusive profit is non-positive", terminal: false };
+    return {
+      fill: false,
+      code: "below_margin",
+      reason: "fee-inclusive profit is non-positive",
+      terminal: false,
+    };
   }
   // Carry profit at hundredths of a basis point so a sub-bps margin is not
   // truncated to zero before the gate. Compare against the minimum scaled by
@@ -377,7 +388,7 @@ export async function evaluate(
   const profitBpsScaled = (profit * 1_000_000n) / proceeds;
   const minMarginBpsScaled = BigInt(config.minMarginBps) * 100n;
   if (profitBpsScaled < minMarginBpsScaled) {
-    const profitBps = Number(profitBpsScaled / 100n);
+    const profitBps = Number(profitBpsScaled) / 100;
     return {
       fill: false,
       code: "below_margin",
@@ -386,7 +397,7 @@ export async function evaluate(
       profitBps,
     };
   }
-  const profitBps = Number(profitBpsScaled / 100n);
+  const profitBps = Number(profitBpsScaled) / 100;
 
   // ── sanity bound ──────────────────────────────────────────────────────────
   // A stablecoin corridor should never yield >10% profit; a figure this large
@@ -414,7 +425,12 @@ export async function evaluate(
   const available = await inventory.availableBalance(intent.destAsset);
   const reserved = inFlight?.reservedFor(intent.destAsset) ?? 0n;
   if (available - reserved < required) {
-    return { fill: false, code: "insufficient_inventory", reason: "insufficient inventory", terminal: false };
+    return {
+      fill: false,
+      code: "insufficient_inventory",
+      reason: "insufficient inventory",
+      terminal: false,
+    };
   }
 
   // ── native balance check ─────────────────────────────────────────────────

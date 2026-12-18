@@ -12,7 +12,7 @@
  *   report what was actually paid rather than the bid.
  */
 
-import { Account, SorobanRpc, type Transaction } from "@stellar/stellar-sdk";
+import { Account, rpc as SorobanRpc, type Transaction } from "@stellar/stellar-sdk";
 
 /** Percentiles of recent inclusion fees that can be bid (names match `getFeeStats`). */
 export type InclusionFeePercentile = 50 | 70 | 90 | 95 | 99;

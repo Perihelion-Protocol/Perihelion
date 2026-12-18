@@ -166,7 +166,7 @@ test("#932 verifyIntent accepts an ERC-1271 contract-wallet signature", async ()
   });
 
   const signature = "0xdeadbeef" as `0x${string}`;
-  assert.equal(await verifyIntent(intent, signature, DOMAIN, { publicClient }), true);
+  assert.equal(await verifyIntent(intent, signature, DOMAIN, { client: publicClient }), true);
 
   // The SDK must call isValidSignature(digest, signature) on the intent.user.
   assert.ok(readArgs, "expected readContract to be called for a contract user");
@@ -183,7 +183,7 @@ test("#932 verifyIntent rejects an invalid ERC-1271 signature", async () => {
   });
 
   assert.equal(
-    await verifyIntent(intent, "0xdeadbeef" as `0x${string}`, DOMAIN, { publicClient }),
+    await verifyIntent(intent, "0xdeadbeef" as `0x${string}`, DOMAIN, { client: publicClient }),
     false,
   );
 });
@@ -198,7 +198,7 @@ test("#932 verifyIntent rejects an ERC-1271 signature when the wallet call rever
   } as unknown as PublicClient;
 
   assert.equal(
-    await verifyIntent(intent, "0xdeadbeef" as `0x${string}`, DOMAIN, { publicClient }),
+    await verifyIntent(intent, "0xdeadbeef" as `0x${string}`, DOMAIN, { client: publicClient }),
     false,
   );
 });
@@ -222,7 +222,10 @@ test("#932 verifyIntent keeps the ECDSA path for EOA users (no contract call)", 
     },
   } as unknown as PublicClient;
 
-  assert.equal(await verifyIntent(intent, signed.signature, DOMAIN, { publicClient }), true);
+  assert.equal(
+    await verifyIntent(intent, signed.signature, DOMAIN, { client: publicClient }),
+    true,
+  );
   assert.equal(readCalled, false, "ECDSA path must not invoke isValidSignature");
 });
 
@@ -238,10 +241,10 @@ test("#932 verifyIntent agrees with the contract harness for ERC-1271 wallets", 
   const invalidClient = stubPublicClient({ code: "0x6001600155", magic: ERC1271_INVALID });
 
   const sdkValid = await verifyIntent(intent, "0xdeadbeef" as `0x${string}`, DOMAIN, {
-    publicClient: validClient,
+    client: validClient,
   });
   const sdkInvalid = await verifyIntent(intent, "0xdeadbeef" as `0x${string}`, DOMAIN, {
-    publicClient: invalidClient,
+    client: invalidClient,
   });
 
   assert.equal(sdkValid, contractHarness(true, ERC1271_MAGIC));
@@ -261,8 +264,7 @@ test("verifyIntent rejects a 65-byte signature with a high-s (malleated) value",
   // Construct the mathematically-valid high-s malleated counterpart:
   // same r, s' = n - s, v flipped. Still recovers the correct signer via
   // ecrecover/secp256k1, but must be rejected under EIP-2 low-s enforcement.
-  const SECP256K1_N =
-    0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
   const hex = signed.signature.slice(2);
   const r = hex.slice(0, 64);
   const s = BigInt(`0x${hex.slice(64, 128)}`);
@@ -279,16 +281,19 @@ test("verifyIntent rejects a 65-byte signature with a high-s (malleated) value",
 test("buildIntent warns when sourceAmount is below V_min", () => {
   const logged: string[] = [];
 
-  buildIntent({
-    user: account.address,
-    destination: VALID_DESTINATION,
-    sourceChainId: 8453,
-    sourceAsset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-    sourceAmount: "1000", // very small amount
-    destAsset: VALID_DEST_ASSET,
-    minDestAmount: "900",
-    deadline: FUTURE_DEADLINE,
-  }, { onWarning: (m) => logged.push(m) });
+  buildIntent(
+    {
+      user: account.address,
+      destination: VALID_DESTINATION,
+      sourceChainId: 8453,
+      sourceAsset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      sourceAmount: "1000", // very small amount
+      destAsset: VALID_DEST_ASSET,
+      minDestAmount: "900",
+      deadline: FUTURE_DEADLINE,
+    },
+    { onWarning: (m) => logged.push(m) },
+  );
   assert.ok(logged.length > 0, "expected onWarning to be called");
   assert.ok(logged[0].includes("below the economical minimum"));
 });
@@ -296,32 +301,38 @@ test("buildIntent warns when sourceAmount is below V_min", () => {
 test("buildIntent does not warn when sourceAmount is above V_min", () => {
   const logged: string[] = [];
 
-  buildIntent({
-    user: account.address,
-    destination: VALID_DESTINATION,
-    sourceChainId: 8453,
-    sourceAsset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-    sourceAmount: "100000000", // well above default V_min
-    destAsset: VALID_DEST_ASSET,
-    minDestAmount: "99000000",
-    deadline: FUTURE_DEADLINE,
-  }, { onWarning: (m) => logged.push(m) });
+  buildIntent(
+    {
+      user: account.address,
+      destination: VALID_DESTINATION,
+      sourceChainId: 8453,
+      sourceAsset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      sourceAmount: "100000000", // well above default V_min
+      destAsset: VALID_DEST_ASSET,
+      minDestAmount: "99000000",
+      deadline: FUTURE_DEADLINE,
+    },
+    { onWarning: (m) => logged.push(m) },
+  );
   assert.equal(logged.length, 0, "expected no warning for amount above V_min");
 });
 
 test("buildIntent does not warn when sourceAmount equals V_min", () => {
   const logged: string[] = [];
 
-  buildIntent({
-    user: account.address,
-    destination: VALID_DESTINATION,
-    sourceChainId: 8453,
-    sourceAsset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-    sourceAmount: DEFAULT_V_MIN,
-    destAsset: VALID_DEST_ASSET,
-    minDestAmount: "9000000",
-    deadline: FUTURE_DEADLINE,
-  }, { onWarning: (m) => logged.push(m) });
+  buildIntent(
+    {
+      user: account.address,
+      destination: VALID_DESTINATION,
+      sourceChainId: 8453,
+      sourceAsset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      sourceAmount: DEFAULT_V_MIN,
+      destAsset: VALID_DEST_ASSET,
+      minDestAmount: "9000000",
+      deadline: FUTURE_DEADLINE,
+    },
+    { onWarning: (m) => logged.push(m) },
+  );
   assert.equal(logged.length, 0, "expected no warning at the V_min boundary");
 });
 
@@ -343,7 +354,7 @@ test("buildIntent warns for a 6-decimal (USDC) amount just below the default V_m
       minDestAmount: "9000000",
       deadline: FUTURE_DEADLINE,
     },
-    { onWarning: (m) => logged.push(m), sourceDecimals: 6 }
+    { onWarning: (m) => logged.push(m), sourceDecimals: 6 },
   );
   assert.ok(logged.length > 0, "expected warning just below V_min for a 6-decimal asset");
 });
@@ -365,11 +376,11 @@ test("buildIntent warns for the economically-equivalent 18-decimal (WETH) amount
       minDestAmount: "9000000",
       deadline: FUTURE_DEADLINE,
     },
-    { onWarning: (m) => logged.push(m), sourceDecimals: 18 }
+    { onWarning: (m) => logged.push(m), sourceDecimals: 18 },
   );
   assert.ok(
     logged.length > 0,
-    "expected warning: sourceAmount must be normalized by sourceDecimals before comparing to V_min"
+    "expected warning: sourceAmount must be normalized by sourceDecimals before comparing to V_min",
   );
 });
 
@@ -388,9 +399,13 @@ test("buildIntent does not warn at the exact V_min boundary for an 18-decimal as
       minDestAmount: "9000000",
       deadline: FUTURE_DEADLINE,
     },
-    { onWarning: (m) => logged.push(m), sourceDecimals: 18 }
+    { onWarning: (m) => logged.push(m), sourceDecimals: 18 },
   );
-  assert.equal(logged.length, 0, "expected no warning at the V_min boundary for an 18-decimal asset");
+  assert.equal(
+    logged.length,
+    0,
+    "expected no warning at the V_min boundary for an 18-decimal asset",
+  );
 });
 
 test("buildIntent does not warn for an 18-decimal amount comfortably above V_min", () => {
@@ -407,7 +422,7 @@ test("buildIntent does not warn for an 18-decimal amount comfortably above V_min
       minDestAmount: "900000",
       deadline: FUTURE_DEADLINE,
     },
-    { onWarning: (m) => logged.push(m), sourceDecimals: 18 }
+    { onWarning: (m) => logged.push(m), sourceDecimals: 18 },
   );
   // 1e21 raw @ 18dp normalizes to $1000, well above the $10 default V_min.
   assert.equal(logged.length, 0, "expected no warning for an 18-decimal amount well above V_min");
@@ -421,8 +436,7 @@ test("validateIntent rejects a destination with an invalid CRC-16 checksum", () 
   // Same strkey shape/length/version as VALID_DESTINATION but with the final
   // character flipped, which corrupts the checksum while leaving the shape valid.
   const lastChar = VALID_DESTINATION.at(-1);
-  const badChecksumDestination =
-    VALID_DESTINATION.slice(0, -1) + (lastChar === "A" ? "B" : "A");
+  const badChecksumDestination = VALID_DESTINATION.slice(0, -1) + (lastChar === "A" ? "B" : "A");
 
   try {
     validateIntent({
@@ -444,8 +458,7 @@ test("validateIntent rejects a destination with an invalid CRC-16 checksum", () 
 
 test("validateIntent rejects a destAsset whose issuer has an invalid CRC-16 checksum", () => {
   const lastChar = VALID_DESTINATION.at(-1);
-  const badChecksumIssuer =
-    VALID_DESTINATION.slice(0, -1) + (lastChar === "A" ? "B" : "A");
+  const badChecksumIssuer = VALID_DESTINATION.slice(0, -1) + (lastChar === "A" ? "B" : "A");
 
   try {
     validateIntent({
@@ -467,8 +480,7 @@ test("validateIntent rejects a destAsset whose issuer has an invalid CRC-16 chec
 
 test("buildIntent rejects a destination with an invalid checksum via validateIntent, not a separate check", () => {
   const lastChar = VALID_DESTINATION.at(-1);
-  const badChecksumDestination =
-    VALID_DESTINATION.slice(0, -1) + (lastChar === "A" ? "B" : "A");
+  const badChecksumDestination = VALID_DESTINATION.slice(0, -1) + (lastChar === "A" ? "B" : "A");
 
   try {
     buildIntent({
@@ -502,7 +514,7 @@ test("buildIntent respects suppressWarning option", () => {
       minDestAmount: "900",
       deadline: FUTURE_DEADLINE,
     },
-    { onWarning: (m) => logged.push(m), suppressWarning: true }
+    { onWarning: (m) => logged.push(m), suppressWarning: true },
   );
   assert.equal(logged.length, 0, "expected no warning when suppressWarning is true");
 });
@@ -521,7 +533,7 @@ test("buildIntent respects custom vMin option", () => {
       minDestAmount: "49000000",
       deadline: FUTURE_DEADLINE,
     },
-    { onWarning: (m) => logged.push(m), vMin: "100000000" } // 100 USD minimum
+    { onWarning: (m) => logged.push(m), vMin: "100000000" }, // 100 USD minimum
   );
   assert.ok(logged.length > 0, "expected warning with custom vMin");
 });
@@ -541,9 +553,14 @@ test("buildIntent does not warn when sourceAmount equals vMin exactly", () => {
       destAsset: VALID_DEST_ASSET,
       minDestAmount: "9900000",
       deadline: FUTURE_DEADLINE,
-    }
-  , { onWarning: (m) => logged.push(m) });
-  assert.equal(logged.length, 0, "expected no warning when sourceAmount === vMin (boundary is exclusive)");
+    },
+    { onWarning: (m) => logged.push(m) },
+  );
+  assert.equal(
+    logged.length,
+    0,
+    "expected no warning when sourceAmount === vMin (boundary is exclusive)",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -570,7 +587,7 @@ test("validateAmount: i128::MAX is accepted for minDestAmount", () => {
 test("validateAmount: i128::MAX + 1 is rejected for minDestAmount", () => {
   assert.throws(
     () => validateAmount((I128_MAX + 1n).toString(), "minDestAmount", I128_MAX),
-    PerihelionValidationError
+    PerihelionValidationError,
   );
 });
 
@@ -581,7 +598,7 @@ test("validateAmount: u128::MAX is accepted for sourceAmount", () => {
 test("validateAmount: u128::MAX + 1 is rejected for sourceAmount", () => {
   assert.throws(
     () => validateAmount((U128_MAX + 1n).toString(), "sourceAmount", U128_MAX),
-    PerihelionValidationError
+    PerihelionValidationError,
   );
 });
 
@@ -606,7 +623,7 @@ test("buildIntent rejects sourceAmount of zero", () => {
       }),
     // Zero fails the positive-integer format check before the range check,
     // so it surfaces as a PerihelionValidationError rather than a RangeError.
-    PerihelionValidationError
+    PerihelionValidationError,
   );
 });
 
@@ -623,7 +640,7 @@ test("buildIntent rejects minDestAmount exceeding i128::MAX", () => {
         minDestAmount: (I128_MAX + 1n).toString(),
         deadline: FUTURE_DEADLINE,
       }),
-    PerihelionValidationError
+    PerihelionValidationError,
   );
 });
 
@@ -641,9 +658,9 @@ test("buildIntent rejects sourceAmount exceeding u128::MAX", () => {
           minDestAmount: "1",
           deadline: FUTURE_DEADLINE,
         },
-        { suppressWarning: true }
+        { suppressWarning: true },
       ),
-    PerihelionValidationError
+    PerihelionValidationError,
   );
 });
 
@@ -660,8 +677,8 @@ test("buildIntent accepts sourceAmount = u128::MAX (exact boundary)", () => {
         minDestAmount: "1",
         deadline: FUTURE_DEADLINE,
       },
-      { suppressWarning: true }
-    )
+      { suppressWarning: true },
+    ),
   );
 });
 
@@ -678,8 +695,8 @@ test("buildIntent accepts minDestAmount = i128::MAX (exact boundary)", () => {
         minDestAmount: I128_MAX.toString(),
         deadline: FUTURE_DEADLINE,
       },
-      { suppressWarning: true }
-    )
+      { suppressWarning: true },
+    ),
   );
 });
 
@@ -706,7 +723,7 @@ test("validateIntent enforces MAX_DESTINATION_LEN byte limit", () => {
       destAsset: "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
       minDestAmount: "900000",
       deadline: FUTURE_DEADLINE,
-    })
+    }),
   );
 });
 
@@ -725,7 +742,7 @@ test("validateIntent rejects destination exceeding MAX_DESTINATION_LEN", () => {
         minDestAmount: "900000",
         deadline: FUTURE_DEADLINE,
       }),
-    PerihelionValidationError
+    PerihelionValidationError,
   );
 });
 
@@ -741,7 +758,7 @@ test("validateIntent enforces MAX_DEST_ASSET_LEN byte limit", () => {
       destAsset: VALID_DEST_ASSET, // 69 ASCII bytes (12 + 1 + 56)
       minDestAmount: "900000",
       deadline: FUTURE_DEADLINE,
-    })
+    }),
   );
 });
 
@@ -760,7 +777,7 @@ test("validateIntent rejects destAsset exceeding MAX_DEST_ASSET_LEN", () => {
         minDestAmount: "900000",
         deadline: FUTURE_DEADLINE,
       }),
-    PerihelionValidationError
+    PerihelionValidationError,
   );
 });
 
@@ -785,7 +802,7 @@ test("#524 validateIntent accepts a lowercase alphanum4 asset code", () => {
       destAsset: `usdc:${VALID_DESTINATION}`,
       minDestAmount: "900000",
       deadline: FUTURE_DEADLINE,
-    })
+    }),
   );
 });
 
@@ -800,7 +817,7 @@ test("#524 validateIntent accepts a lowercase alphanum12 asset code", () => {
       destAsset: `myrandomtok1:${VALID_DESTINATION}`,
       minDestAmount: "900000",
       deadline: FUTURE_DEADLINE,
-    })
+    }),
   );
 });
 
@@ -817,8 +834,8 @@ test("#524 buildIntent accepts a lowercase asset code", () => {
         minDestAmount: "99000000",
         deadline: FUTURE_DEADLINE,
       },
-      { suppressWarning: true }
-    )
+      { suppressWarning: true },
+    ),
   );
 });
 
@@ -839,7 +856,7 @@ test("#524 validateIntent rejects an issuer strkey with a corrupted checksum", (
         minDestAmount: "900000",
         deadline: FUTURE_DEADLINE,
       }),
-    PerihelionValidationError
+    PerihelionValidationError,
   );
 });
 
@@ -857,7 +874,7 @@ test("#524 validateIntent rejects a corrupted-checksum destination strkey", () =
         minDestAmount: "900000",
         deadline: FUTURE_DEADLINE,
       }),
-    PerihelionValidationError
+    PerihelionValidationError,
   );
 });
 
@@ -875,7 +892,7 @@ test("#524 validateIntent rejects a destAsset with a lowercase issuer code char-
         minDestAmount: "900000",
         deadline: FUTURE_DEADLINE,
       }),
-    PerihelionValidationError
+    PerihelionValidationError,
   );
 });
 
@@ -990,10 +1007,7 @@ test("#523 validateIntent rejects deadline far in the future (10 days)", () => {
 test("#523 buildIntent rejects deadline beyond MAX_DEADLINE_HORIZON_SEC", () => {
   const now = Math.floor(Date.now() / 1000);
   assert.throws(
-    () =>
-      buildIntent(
-        { ...sampleParams(), deadline: now + MAX_DEADLINE_HORIZON_SEC + 1 },
-      ),
+    () => buildIntent({ ...sampleParams(), deadline: now + MAX_DEADLINE_HORIZON_SEC + 1 }),
     IntentValidationError,
   );
 });
@@ -1182,7 +1196,7 @@ test("validateIntent accepts a contract-only token as destAsset", () => {
       destAsset: CONTRACT_TOKEN,
       minDestAmount: "900000",
       deadline: FUTURE_DEADLINE,
-    })
+    }),
   );
 });
 

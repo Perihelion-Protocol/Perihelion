@@ -5,7 +5,12 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { quarantineCorruptFile, writeFileDurably, type DurableFs, type FileSink } from "../src/durable-file.js";
+import {
+  quarantineCorruptFile,
+  writeFileDurably,
+  type DurableFs,
+  type FileSink,
+} from "../src/durable-file.js";
 import { FileCheckpointStore } from "../src/file-checkpoint-store.js";
 import { HybridDeadLetterStore } from "../src/file-dead-letter-store.js";
 

@@ -18,7 +18,10 @@ import type { MempoolIntentStatus } from "../src/types.js";
 
 interface Operation {
   responses: Record<string, unknown>;
-  parameters?: Array<{ name: string; schema?: { minimum?: number; maximum?: number; default?: number } }>;
+  parameters?: Array<{
+    name: string;
+    schema?: { minimum?: number; maximum?: number; default?: number };
+  }>;
 }
 
 const spec = yaml.load(
@@ -73,10 +76,17 @@ test("listPending requests a limit within the spec's documented range", async ()
       headers: { "content-type": "application/json" },
     });
   };
-  const client = new PerihelionClient({ mempoolUrl: "https://mempool.example.com", fetch: fetchImpl });
+  const client = new PerihelionClient({
+    mempoolUrl: "https://mempool.example.com",
+    fetch: fetchImpl,
+  });
   await client.listPending();
 
   assert.equal(sent.length, 1);
-  assert.equal(sent[0], limitSchema.default, "SDK default should match the server's default page size");
+  assert.equal(
+    sent[0],
+    limitSchema.default,
+    "SDK default should match the server's default page size",
+  );
   assert.ok(sent[0] >= limitSchema.minimum && sent[0] <= limitSchema.maximum);
 });

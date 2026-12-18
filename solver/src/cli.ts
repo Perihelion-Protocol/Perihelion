@@ -27,7 +27,7 @@ import { timingSafeEqual } from "node:crypto";
 import { privateKeyToAccount } from "viem/accounts";
 
 async function main(): Promise<void> {
-  const config = loadConfig();
+  let config = loadConfig();
   const metrics = new SolverMetrics();
 
   // Structured JSON logger — replaces console for production-grade output.
@@ -79,13 +79,15 @@ async function main(): Promise<void> {
         `PERIHELION_SOLVER_ADDRESS (${config.solverAddress}) does not match the address derived from PERIHELION_EVM_PRIVATE_KEY (${derivedAddress})`,
       );
     }
-    config.solverAddress = derivedAddress;
+    config = { ...config, solverAddress: derivedAddress };
 
     executor = new Executor(executorConfig, log);
   }
 
   if (!priceOracle) {
-    log.warn(`${PRICE_RATES_ENV} is not set; watch-mode decisions will use the built-in 1:1 price oracle`);
+    log.warn(
+      `${PRICE_RATES_ENV} is not set; watch-mode decisions will use the built-in 1:1 price oracle`,
+    );
   }
   // Undefined arguments fall back to the Solver defaults (no inventory provider,
   // default verifier).

@@ -171,7 +171,7 @@ function asStellarAddress(value: unknown, field: string): string {
   const s = asString(value, field);
   if (!isStellarAddress(s)) {
     throw new MempoolResponseError(
-      `'${field}' must be a valid Stellar strkey (got ${describe(s)})`
+      `'${field}' must be a valid Stellar strkey (got ${describe(s)})`,
     );
   }
   return s;
@@ -181,7 +181,7 @@ function asStellarAsset(value: unknown, field: string): string {
   const s = asString(value, field);
   if (!isStellarAsset(s)) {
     throw new MempoolResponseError(
-      `'${field}' must be a valid Stellar asset identifier (got ${describe(s)})`
+      `'${field}' must be a valid Stellar asset identifier (got ${describe(s)})`,
     );
   }
   return s;
@@ -191,7 +191,7 @@ function asIntegerString(value: unknown, field: string): string {
   const s = asString(value, field);
   if (!/^(?:0|[1-9][0-9]*)$/.test(s)) {
     throw new MempoolResponseError(
-      `'${field}' must be a valid non-negative integer string (got ${describe(s)})`
+      `'${field}' must be a valid non-negative integer string (got ${describe(s)})`,
     );
   }
   return s;
@@ -206,7 +206,7 @@ function asPositiveIntegerString(value: unknown, field: string): string {
   const s = asString(value, field);
   if (!isPositiveIntString(s)) {
     throw new MempoolResponseError(
-      `'${field}' must be a strictly positive integer string with no leading zeros (got ${describe(s)})`
+      `'${field}' must be a strictly positive integer string with no leading zeros (got ${describe(s)})`,
     );
   }
   return s;

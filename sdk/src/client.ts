@@ -155,7 +155,9 @@ export class PerihelionClient {
         "hash",
       );
     }
-    return new URL(`${this.base}/intents/${encodeURIComponent(hash.toLowerCase())}${suffix}`).toString();
+    return new URL(
+      `${this.base}/intents/${encodeURIComponent(hash.toLowerCase())}${suffix}`,
+    ).toString();
   }
 
   private get domain(): TypedDataDomain {
@@ -168,10 +170,7 @@ export class PerihelionClient {
   }
 
   /** Sign an intent with a viem wallet, producing a {@link SignedIntent}. */
-  async signIntent(
-    wallet: WalletClient,
-    intent: Intent,
-  ): Promise<SignedIntent> {
+  async signIntent(wallet: WalletClient, intent: Intent): Promise<SignedIntent> {
     const account = wallet.account;
     if (!account) throw new PerihelionValidationError("wallet client has no account");
     const signature = (await wallet.signTypedData({
@@ -495,9 +494,8 @@ export class PerihelionClient {
 
       // Combine the outer deadline with the per-request timeout so the shorter
       // of the two wins — the outer timeout is always authoritative.
-      const perRequest = this.requestTimeoutMs > 0
-        ? Math.min(remaining, this.requestTimeoutMs)
-        : remaining;
+      const perRequest =
+        this.requestTimeoutMs > 0 ? Math.min(remaining, this.requestTimeoutMs) : remaining;
       const signal = AbortSignal.timeout(perRequest);
 
       let record: IntentRecord;
@@ -593,9 +591,8 @@ export class PerihelionClient {
 
   /** Single fetch with a per-request timeout abort signal. */
   private fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
-    const signal = this.requestTimeoutMs > 0
-      ? AbortSignal.timeout(this.requestTimeoutMs)
-      : undefined;
+    const signal =
+      this.requestTimeoutMs > 0 ? AbortSignal.timeout(this.requestTimeoutMs) : undefined;
     return this.fetchImpl(url, { ...init, signal });
   }
 

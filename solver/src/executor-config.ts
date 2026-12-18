@@ -3,10 +3,12 @@
 /** Load executor configuration from environment variables. */
 
 import type { ExecutorConfig } from "./executor.js";
+import { DEFAULT_REGISTRATION_POLL_INTERVAL_MS } from "./executor.js";
 import {
-  DEFAULT_REGISTRATION_POLL_INTERVAL_MS,
-} from "./executor.js";
-import { MIN_FILL_HEADROOM_SECS } from "@perihelion/sdk";
+  MIN_FILL_HEADROOM_SECS,
+  inclusionFeePolicyFromEnv,
+  type InclusionFeePolicy,
+} from "@perihelion/sdk";
 import { getAddress, isAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
@@ -28,6 +30,7 @@ function readWithLegacy(
   primary: string,
   legacy: string,
   errors: string[],
+  warn: (message: string) => void,
 ): string {
   const primaryValue = (env[primary] ?? "").trim();
   const legacyValue = (env[legacy] ?? "").trim();
@@ -37,14 +40,12 @@ function readWithLegacy(
         `${legacy} is deprecated and conflicts with ${primary}; remove ${legacy} and keep only ${primary}`,
       );
     } else if (legacyValue) {
-      console.warn(
-        `[config] ${legacy} is deprecated; use ${primary} instead`,
-      );
+      warn(`[config] ${legacy} is deprecated; use ${primary} instead`);
     }
     return primaryValue;
   }
   if (legacyValue) {
-    console.warn(`[config] ${legacy} is deprecated; use ${primary} instead`);
+    warn(`[config] ${legacy} is deprecated; use ${primary} instead`);
     return legacyValue;
   }
   return "";
@@ -74,7 +75,9 @@ export function hasExecutorConfig(env: NodeJS.ProcessEnv = process.env): boolean
  */
 export function loadExecutorConfig(
   env: NodeJS.ProcessEnv = process.env,
+  options: { warn?: (message: string) => void } = {},
 ): ExecutorConfig {
+  const warn = options.warn ?? ((message: string) => console.warn(message));
   const errors: string[] = [];
 
   const evmRpcUrl = env.PERIHELION_EVM_RPC_URL ?? "";
@@ -85,6 +88,7 @@ export function loadExecutorConfig(
     "PERIHELION_SOROBAN_RPC_URL",
     "PERIHELION_STELLAR_RPC_URL",
     errors,
+    warn,
   );
   if (!sorobanRpcUrl) {
     errors.push(
@@ -116,6 +120,7 @@ export function loadExecutorConfig(
     "PERIHELION_SETTLEMENT_CONTRACT_ID",
     "PERIHELION_SETTLEMENT_CONTRACT",
     errors,
+    warn,
   );
   if (!settlementContractId) {
     errors.push(
@@ -186,6 +191,7 @@ export function loadExecutorConfig(
   // The solver address used for eligibility checks must match the key that
   // signs lock transactions, otherwise reserved intents are mis-attributed.
   const configuredSolverAddress = (env.PERIHELION_SOLVER_ADDRESS ?? "").trim();
+  let verifiedSolverAddress: `0x${string}` | undefined;
   if (configuredSolverAddress && evmPrivateKey.startsWith("0x")) {
     let derivedAddress: string | undefined;
     try {
@@ -198,12 +204,12 @@ export function loadExecutorConfig(
         errors.push(
           `PERIHELION_SOLVER_ADDRESS must be a 0x-prefixed 20-byte EVM address, got: "${configuredSolverAddress}"`,
         );
-      } else if (
-        getAddress(configuredSolverAddress) !== getAddress(derivedAddress)
-      ) {
+      } else if (getAddress(configuredSolverAddress) !== getAddress(derivedAddress)) {
         errors.push(
           `PERIHELION_SOLVER_ADDRESS (${getAddress(configuredSolverAddress)}) does not match the address derived from PERIHELION_EVM_PRIVATE_KEY (${getAddress(derivedAddress)})`,
         );
+      } else {
+        verifiedSolverAddress = getAddress(derivedAddress) as `0x${string}`;
       }
     }
   }
@@ -218,6 +224,7 @@ export function loadExecutorConfig(
     evmRpcUrl,
     sorobanRpcUrl,
     evmPrivateKey: evmPrivateKey as Hex,
+    solverAddress: verifiedSolverAddress,
     sorobanSecretKey,
     escrowAddress: getAddress(escrowAddress),
     settlementContractId,

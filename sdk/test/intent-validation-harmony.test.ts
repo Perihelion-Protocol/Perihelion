@@ -81,7 +81,11 @@ test("parseIntent and validateIntent agree on every sourceChainId edge case", ()
       parseIntentThrew,
       `sourceChainId=${JSON.stringify(value)}: validateIntent threw=${validateIntentThrew}, parseIntent threw=${parseIntentThrew}`,
     );
-    assert.equal(validateIntentThrew, !valid, `sourceChainId=${JSON.stringify(value)} expected valid=${valid}`);
+    assert.equal(
+      validateIntentThrew,
+      !valid,
+      `sourceChainId=${JSON.stringify(value)} expected valid=${valid}`,
+    );
   }
 });
 
@@ -93,7 +97,11 @@ test("parseIntent and validateIntent agree on every sourceAmount edge case", () 
       parseIntentThrew,
       `sourceAmount=${JSON.stringify(value)}: validateIntent threw=${validateIntentThrew}, parseIntent threw=${parseIntentThrew}`,
     );
-    assert.equal(validateIntentThrew, !valid, `sourceAmount=${JSON.stringify(value)} expected valid=${valid}`);
+    assert.equal(
+      validateIntentThrew,
+      !valid,
+      `sourceAmount=${JSON.stringify(value)} expected valid=${valid}`,
+    );
   }
 });
 
@@ -105,6 +113,10 @@ test("parseIntent and validateIntent agree on every minDestAmount edge case", ()
       parseIntentThrew,
       `minDestAmount=${JSON.stringify(value)}: validateIntent threw=${validateIntentThrew}, parseIntent threw=${parseIntentThrew}`,
     );
-    assert.equal(validateIntentThrew, !valid, `minDestAmount=${JSON.stringify(value)} expected valid=${valid}`);
+    assert.equal(
+      validateIntentThrew,
+      !valid,
+      `minDestAmount=${JSON.stringify(value)} expected valid=${valid}`,
+    );
   }
 });

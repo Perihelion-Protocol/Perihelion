@@ -103,6 +103,7 @@ test("loadConfig reads PERIHELION_METRICS_TOKEN", () => {
   const base = {
     PERIHELION_SOURCE_CHAIN_ID: "8453",
     PERIHELION_ESCROW_ADDRESS: ESCROW,
+    PERIHELION_MEMPOOL_STATUS_TOKEN: "status-token-for-config-test",
   };
   assert.equal(loadConfig({ ...base }).metricsToken, undefined);
   assert.equal(loadConfig({ ...base, PERIHELION_METRICS_TOKEN: TOKEN }).metricsToken, TOKEN);
