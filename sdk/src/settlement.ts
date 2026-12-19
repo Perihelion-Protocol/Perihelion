@@ -116,6 +116,23 @@ export class PerihelionSettlementClient {
     return parseIntent(scValToNative(sim.result.retval));
   }
 
+  /** Read `account`'s balance of token `token` (a token contract). Returns 0n if the account holds none. */
+  async tokenBalance(token: StellarAddress, account: StellarAddress): Promise<bigint> {
+    const tx = this.txBuilder(new Account(SIMULATION_SOURCE, "0"))
+      .addOperation(new Contract(token).call("balance", nativeToScVal(account, { type: "address" })))
+      .build();
+    const sim = await this.server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      throw new SettlementError(`balance simulation failed: ${sim.error}`);
+    }
+    if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) {
+      throw new SettlementError("balance returned no result");
+    }
+    const value: unknown = scValToNative(sim.result.retval);
+    if (typeof value !== "bigint") throw new SettlementError("balance is not an integer");
+    return value;
+  }
+
   /** Submit a signed transaction and wait until it is confirmed or fails. */
   async submit(signed: Transaction): Promise<string> {
     const sent = await this.server.sendTransaction(signed);

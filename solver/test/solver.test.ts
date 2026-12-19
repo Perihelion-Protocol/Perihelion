@@ -40,7 +40,7 @@ function intent(overrides: Partial<Intent> = {}): Intent {
 }
 
 /** Client stub that serves one intent and accepts a fill built by the real builder. */
-function stubClient(found: Intent | undefined, submitted: Transaction[] = []) {
+function stubClient(found: Intent | undefined, submitted: Transaction[] = [], balance = 1_000_000n) {
   const server = {
     getAccount: async (a: string) => new Account(a, "1"),
     prepareTransaction: async (tx: Transaction) => tx,
@@ -59,6 +59,7 @@ function stubClient(found: Intent | undefined, submitted: Transaction[] = []) {
     contractId,
   });
   client.getIntent = async () => found;
+  client.tokenBalance = async () => balance;
   return client;
 }
 
@@ -78,6 +79,15 @@ test("fills an open, unexpired intent at the user's minimum", async () => {
     .toString();
   assert.equal(fn, "fill");
   assert.equal(submitted[0]!.signatures.length, 1);
+});
+
+test("skips the fill when the solver lacks the destination balance", async () => {
+  const submitted: Transaction[] = [];
+  const solver = new Solver(stubClient(intent(), submitted, 10n), signer, minimumPolicy, () => NOW);
+  const outcome = await solver.tryFill(1n);
+  assert.equal(outcome.kind, "skipped");
+  assert.match(outcome.kind === "skipped" ? outcome.reason : "", /insufficient/);
+  assert.equal(submitted.length, 0);
 });
 
 test("skips intents that are missing, filled, or expired", async () => {

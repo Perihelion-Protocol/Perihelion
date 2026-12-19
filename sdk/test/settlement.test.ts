@@ -2,7 +2,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Account, Keypair, Networks, StrKey, Transaction, rpc, xdr } from "@stellar/stellar-sdk";
+import {
+  Account,
+  Keypair,
+  Networks,
+  StrKey,
+  Transaction,
+  nativeToScVal,
+  rpc,
+  xdr,
+} from "@stellar/stellar-sdk";
 import {
   IntentValidationError,
   PerihelionSettlementClient,
@@ -140,6 +149,27 @@ test("buildFill and buildCancel name the right contract functions", async () => 
 
 test("buildFill rejects a non-positive destAmount", async () => {
   await assert.rejects(client().buildFill(solver, 1n, "0"), IntentValidationError);
+});
+
+test("tokenBalance reads the integer returned by the token's balance function", async () => {
+  const server = {
+    ...stubServer(),
+    simulateTransaction: async () => ({
+      transactionData: {},
+      result: { retval: nativeToScVal(42n, { type: "i128" }) },
+    }),
+  } as unknown as SettlementRpc;
+  assert.equal(await client(server).tokenBalance(sourceToken, user), 42n);
+});
+
+test("tokenBalance rejects a non-integer result", async () => {
+  const server = {
+    ...stubServer(),
+    simulateTransaction: async () => ({
+      result: { retval: nativeToScVal("x", { type: "string" }) },
+    }),
+  } as unknown as SettlementRpc;
+  await assert.rejects(client(server).tokenBalance(sourceToken, user));
 });
 
 test("submit returns the hash once the transaction succeeds", async () => {
