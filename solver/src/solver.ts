@@ -14,7 +14,8 @@ export const minimumPolicy: QuotePolicy = (intent) => intent.minDestAmount;
 
 export type FillOutcome =
   | { kind: "filled"; id: bigint; hash: string; destAmount: bigint }
-  | { kind: "skipped"; id: bigint; reason: string };
+  | { kind: "skipped"; id: bigint; reason: string }
+  | { kind: "failed"; id: bigint; error: string; attempts: number };
 
 /** Fills open intents on the settlement contract with the solver's key. */
 export class Solver {

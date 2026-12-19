@@ -1,6 +1,6 @@
 # Perihelion task runner — Stellar-only (TypeScript SDK + solver, Rust/Soroban settlement contract).
 
-.PHONY: help build build-ts build-soroban test test-ts test-soroban lint lint-ts lint-soroban fmt fmt-ts fmt-soroban clean
+.PHONY: help build build-ts build-soroban test test-ts test-soroban lint lint-ts lint-soroban fmt fmt-ts fmt-soroban deploy clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -37,6 +37,9 @@ fmt-ts: ## Format TypeScript with Prettier
 
 fmt-soroban: ## Format Rust
 	cd contracts/soroban && cargo fmt
+
+deploy: ## Build, deploy and configure the settlement contract (see scripts/deploy-settlement.sh)
+	./scripts/deploy-settlement.sh
 
 clean: ## Remove build artefacts
 	npm run clean

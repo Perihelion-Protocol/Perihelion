@@ -59,6 +59,13 @@ make lint         # ESLint, typecheck, and clippy with warnings as errors
 make fmt          # Prettier and cargo fmt
 ```
 
+## Deploying
+
+`make deploy` builds the contract, deploys it with the Stellar CLI, and
+allowlists any tokens you list. It is configured by environment variables; see
+the header of [`scripts/deploy-settlement.sh`](./scripts/deploy-settlement.sh).
+The script has not been run against a live network yet.
+
 ## Running the solver
 
 ```sh
@@ -75,11 +82,16 @@ your own `QuotePolicy` to change that.
 
 This is a development version. Read these before relying on it.
 
-- **Not deployed.** There is no deployment script or published contract address.
+- **Not deployed.** No contract address is published, and the deploy script has
+  not been run against a network.
 - **No pricing.** The reference solver fills at the user's minimum. It has no
   oracle or market data.
 - **No intent discovery service.** The solver watches contract events directly.
   There is no separate intent service or indexer.
+- **Storage expiry.** Intent records use persistent storage and are extended to
+  about 30 days when they are written. An intent that stays open and untouched
+  for longer can be archived. Its funds are then recoverable only by restoring
+  the entry, which needs a restore transaction. Cancel the intent before that.
 - **No audit.** The contract has not been audited.
 - **Trust.** The admin can pause the contract and change the token allowlist.
   The admin cannot move locked funds: the contract has no function that sends

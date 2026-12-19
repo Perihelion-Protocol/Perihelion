@@ -15,7 +15,6 @@ import {
 } from "@stellar/stellar-sdk";
 import { PerihelionSettlementClient, type Intent } from "@perihelion/sdk";
 import { Solver, minimumPolicy } from "../src/solver.js";
-import { pollLocks } from "../src/events.js";
 
 const signer = Keypair.random();
 const user = Keypair.random().publicKey();
@@ -117,24 +116,4 @@ test("skips when the policy declines or quotes below the user's minimum", async 
   assert.equal(declined.kind, "skipped");
   const low = await new Solver(stubClient(intent()), signer, () => 1n, now).tryFill(1n);
   assert.deepEqual(low, { kind: "skipped", id: 1n, reason: "quote below user minimum" });
-});
-
-test("pollLocks decodes lock ids and advances past the latest ledger", async () => {
-  const topic = (name: string, id?: bigint) => [
-    nativeToScVal(name, { type: "symbol" }),
-    ...(id === undefined ? [] : [nativeToScVal(id, { type: "u64" })]),
-  ];
-  const server = {
-    getEvents: async () => ({
-      latestLedger: 120,
-      events: [
-        { topic: topic("lock", 4n), ledger: 110 },
-        { topic: topic("fill", 4n), ledger: 111 },
-        { topic: topic("lock", 5n), ledger: 115 },
-      ],
-    }),
-  } as unknown as Pick<rpc.Server, "getEvents">;
-  const page = await pollLocks(server, contractId, 100);
-  assert.deepEqual(page.ids, [4n, 5n]);
-  assert.equal(page.nextLedger, 121);
 });

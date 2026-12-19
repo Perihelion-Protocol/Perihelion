@@ -144,8 +144,7 @@ export class PerihelionSettlementClient {
     const tx = this.txBuilder(account)
       .addOperation(this.contract.call(method, ...args))
       .build();
-    const prepared = await this.server.prepareTransaction(tx);
-    return prepared as Transaction;
+    return this.server.prepareTransaction(tx);
   }
 
   private buildReadOnly(method: string, ...args: xdr.ScVal[]): Transaction {
@@ -197,7 +196,7 @@ function statusName(raw: unknown): IntentStatus | undefined {
       : Array.isArray(raw)
         ? String(raw[0])
         : typeof raw === "object" && raw !== null && "tag" in raw
-          ? String((raw as { tag: unknown }).tag)
+          ? String(raw.tag)
           : undefined;
   return name === undefined ? undefined : STATUS_NAMES[name];
 }

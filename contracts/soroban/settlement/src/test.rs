@@ -315,3 +315,64 @@ fn only_admin_configures_contract() {
     let f = setup();
     assert_eq!(f.contract.admin(), f.admin);
 }
+
+/// Switch off blanket auth mocking so every `require_auth` must be satisfied
+/// by an explicit authorisation. An empty list authorises nothing.
+fn enforce_auth(f: &Fixture) {
+    f.env.mock_auths(&[]);
+}
+
+#[test]
+fn lock_requires_the_user_to_authorise() {
+    let f = setup();
+    enforce_auth(&f);
+    assert!(f
+        .contract
+        .try_lock(
+            &f.user,
+            &f.source,
+            &100_000,
+            &f.dest,
+            &f.recipient,
+            &90_000,
+            &(1_000 + 3_600)
+        )
+        .is_err());
+    assert_eq!(
+        TokenClient::new(&f.env, &f.source).balance(&f.user),
+        1_000_000
+    );
+}
+
+#[test]
+fn fill_requires_the_solver_to_authorise() {
+    let f = setup();
+    let id = lock_default(&f);
+    enforce_auth(&f);
+    assert!(f.contract.try_fill(&f.solver, &id, &90_000).is_err());
+    assert_eq!(f.contract.get_intent(&id).status, Status::Open);
+}
+
+#[test]
+fn early_cancel_requires_the_user_and_refunds_only_the_user() {
+    let f = setup();
+    let id = lock_default(&f);
+    enforce_auth(&f);
+    // Before the deadline a cancel without the user's signature is refused.
+    assert!(f.contract.try_cancel(&id).is_err());
+    assert_eq!(f.contract.get_intent(&id).status, Status::Open);
+}
+
+#[test]
+fn cancel_after_deadline_needs_no_signature() {
+    let f = setup();
+    let id = lock_default(&f);
+    enforce_auth(&f);
+    f.env.ledger().with_mut(|l| l.timestamp = 1_000 + 3_600);
+    f.contract.cancel(&id);
+    assert_eq!(
+        TokenClient::new(&f.env, &f.source).balance(&f.user),
+        1_000_000
+    );
+    assert_eq!(f.contract.get_intent(&id).status, Status::Cancelled);
+}
