@@ -67,7 +67,7 @@ pub enum PerihelionError {
     /// issue #500).
     EndpointChangeNotReady = 139,
     /// No pending admin hand-over exists (cancel_admin_transfer guard, issue #1073).
-    NotPendingAdminTransfer = 154,
+    NotPendingAdminTransfer = 158,
     /// `set_admin` nominated the current admin as the new admin (issue #1073).
     AdminUnchanged = 155,
     /// Guardian pause cooldown has not elapsed since the last guardian pause

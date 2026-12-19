@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import { Test } from "forge-std/Test.sol";
+import { VmSafe } from "forge-std/Vm.sol";
 import { PerihelionTimelock } from "../src/PerihelionTimelock.sol";
 import { PerihelionEscrow } from "../src/PerihelionEscrow.sol";
 import { MockEndpoint } from "./PerihelionEscrow.t.sol";
@@ -161,9 +162,9 @@ contract PerihelionTimelockTest is Test {
         vm.prank(a);
         bytes32 id = tl.propose(address(target), value, data, SALT);
 
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        // The Proposed event is the only log emitted by propose().
-        assertEq(logs.length, 1, "propose must emit exactly one log");
+        VmSafe.Log[] memory logs = vm.getRecordedLogs();
+        // propose() emits Proposed, then the proposer's own auto-confirmation.
+        assertEq(logs.length, 2, "propose must emit Proposed followed by Confirmed");
 
         // topic0 = event signature, topic1 = id, topic2 = proposer.
         assertEq(
@@ -172,9 +173,7 @@ contract PerihelionTimelockTest is Test {
             "event signature"
         );
         assertEq(logs[0].topics[1], id, "indexed id");
-        assertEq(
-            logs[0].topics[2], bytes32(uint256(uint160(a))), "indexed proposer"
-        );
+        assertEq(logs[0].topics[2], bytes32(uint256(uint160(a))), "indexed proposer");
 
         // Non-indexed payload: target, value, data, salt.
         (address loggedTarget, uint256 loggedValue, bytes memory loggedData, bytes32 loggedSalt) =
@@ -265,12 +264,12 @@ contract PerihelionTimelockTest is Test {
         // Partial payment: neither 0 nor value.
         vm.deal(a, 1 ether);
         vm.prank(a);
-        vm.expectRevert(PerihelionTimelock.MsgValueMismatch.selector);
+        vm.expectRevert(PerihelionTimelock.InvalidMsgValue.selector);
         tl.execute{ value: 0.1 ether }(address(target), value, data, SALT);
 
         // Overpayment: also rejected.
         vm.prank(a);
-        vm.expectRevert(PerihelionTimelock.MsgValueMismatch.selector);
+        vm.expectRevert(PerihelionTimelock.InvalidMsgValue.selector);
         tl.execute{ value: 1 ether }(address(target), value, data, SALT);
     }
 
@@ -288,7 +287,7 @@ contract PerihelionTimelockTest is Test {
 
         vm.deal(a, 1 ether);
         vm.prank(a);
-        vm.expectRevert(PerihelionTimelock.MsgValueMismatch.selector);
+        vm.expectRevert(PerihelionTimelock.InvalidMsgValue.selector);
         tl.execute{ value: 1 ether }(address(target), 0, data, SALT);
 
         assertEq(address(tl).balance, 0, "no ETH stranded in timelock");
@@ -844,17 +843,14 @@ contract PerihelionTimelockTest is Test {
     ///         current owner set first reaches the threshold, so execute cannot
     ///         succeed before `delay` has elapsed since that moment.
     function test_RemovedOwnerConfirmation_DoesNotStartDelayClock() public {
-        // 2-of-3 timelock: a, b, c.
+        // 2-of-3 timelock: a, b, c. b proposes, so one live confirmation exists
+        // and the threshold is not yet met: the clock must stay unarmed.
         bytes memory data = _setValueData(123);
         bytes32 id = tl.hashOperation(address(target), 0, data, SALT);
-
-        // a proposes and confirms; b confirms — threshold reached, clock armed.
-        vm.prank(a);
-        tl.propose(address(target), 0, data, SALT);
         vm.prank(b);
-        tl.confirm(id);
+        tl.propose(address(target), 0, data, SALT);
         (, uint64 readyAtBefore,,) = tl.operations(id);
-        assertGt(readyAtBefore, 0, "clock armed by a+b");
+        assertEq(readyAtBefore, 0, "one live confirmation must not arm the clock");
 
         // Remove b through governance (a and c confirm the removal).
         bytes memory removeData = abi.encodeWithSelector(PerihelionTimelock.removeOwner.selector, b);
@@ -868,40 +864,30 @@ contract PerihelionTimelockTest is Test {
         tl.execute(address(tl), 0, removeData, SALT);
         assertFalse(tl.isOwner(b), "b must be removed");
 
-        // Add a fresh owner d through governance (a and c confirm).
-        address d = address(0xD4);
-        bytes memory addData = abi.encodeWithSelector(PerihelionTimelock.addOwner.selector, d);
-        bytes32 addId = tl.hashOperation(address(tl), 0, addData, SALT);
+        // a confirms. The stored count is now 2 (b's vote is still recorded), but
+        // only a is live, so the threshold is not met and the clock stays unarmed.
         vm.prank(a);
-        tl.propose(address(tl), 0, addData, SALT);
-        vm.prank(c);
-        tl.confirm(addId);
-        vm.warp(block.timestamp + DELAY);
-        vm.prank(a);
-        tl.execute(address(tl), 0, addData, SALT);
-        assertTrue(tl.isOwner(d), "d must be added");
-
-        // Current owner set is {a, c, d}. The pending op has only a's live
-        // confirmation (b's no longer counts). d confirms: live threshold met
-        // now, so the delay clock must start now, not earlier.
-        vm.prank(d);
         tl.confirm(id);
-        (, uint64 readyAtAfter,,) = tl.operations(id);
-        assertEq(readyAtAfter, block.timestamp + DELAY, "clock starts when live set hits threshold");
+        (, uint64 readyAfterA,,) = tl.operations(id);
+        assertEq(readyAfterA, 0, "a removed owner's vote must not arm the clock");
 
-        // Immediately after the live threshold: not ready.
+        // c confirms: the live threshold is met now, so the clock starts now.
+        vm.prank(c);
+        tl.confirm(id);
+        (, uint64 readyAtLive,,) = tl.operations(id);
+        assertEq(readyAtLive, block.timestamp + DELAY, "clock starts when live set hits threshold");
+
+        // Not ready until the full delay has elapsed.
         vm.prank(a);
         vm.expectRevert(PerihelionTimelock.NotReady.selector);
         tl.execute(address(target), 0, data, SALT);
 
-        // One second before the full delay has elapsed: still not ready.
-        vm.warp(readyAtAfter - 1);
+        vm.warp(readyAtLive - 1);
         vm.prank(a);
         vm.expectRevert(PerihelionTimelock.NotReady.selector);
         tl.execute(address(target), 0, data, SALT);
 
-        // After the full delay since the live set reached threshold: executes.
-        vm.warp(readyAtAfter);
+        vm.warp(readyAtLive);
         vm.prank(a);
         tl.execute(address(target), 0, data, SALT);
         assertEq(target.value(), 123);

@@ -374,7 +374,7 @@ contract ForkTest is Test {
         // Ready at block.timestamp + 1 day. Grace period = 14 days.
         // After readyAt + 14 days + 1 second — must be expired.
         vm.warp(readyAt + tl.GRACE_PERIOD() + 1);
-        vm.prank(owners[0]); // execute is owner-gated; check the expiry, not NotOwner
+        // execute is owner-gated; check the expiry, not NotOwner.
         vm.expectRevert(PerihelionTimelock.Expired.selector);
         vm.prank(owners[0]);
         tl.execute(address(target), 0, data, SALT);

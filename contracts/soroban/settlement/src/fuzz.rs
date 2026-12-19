@@ -13,18 +13,16 @@
 //! Extended nightly:
 //!   PROPTEST_CASES=10000 cargo test --test fuzz -- --test-threads=1
 
-#![cfg(test)]
-
 extern crate std;
 
 use soroban_sdk::{Address, Bytes, BytesN, Env};
 
-use crate::messages::{decode_message, encode_cancel_intent, encode_fill_confirmed};
-use crate::types::{
-    CANCEL_INTENT_LENGTH, CANCEL_REASON_ADMIN, CANCEL_REASON_EXPIRED, CANCEL_REASON_INVALID,
-    FILL_CONFIRMED_LENGTH, FILL_INSTRUCTION_LENGTH, MSG_CANCEL_INTENT, MSG_FILL_CONFIRMED,
-    MSG_FILL_INSTRUCTION, PROTOCOL_VERSION,
+use crate::constants::{
+    CANCEL_INTENT_LENGTH, CANCEL_REASON_ADMIN, FILL_CONFIRMED_LENGTH, FILL_INSTRUCTION_LENGTH,
+    MSG_CANCEL_INTENT, MSG_FILL_CONFIRMED, MSG_FILL_INSTRUCTION, PROTOCOL_VERSION,
 };
+use crate::messages::{decode_message, encode_cancel_intent, encode_fill_confirmed};
+use crate::types::{CANCEL_REASON_EXPIRED, CANCEL_REASON_INVALID};
 
 use proptest::prelude::*;
 use std::format;
@@ -217,7 +215,7 @@ fn fill_instruction_matches_golden_vector() {
     let expected = decode_hex(GOLDEN);
     assert_eq!(
         expected.len() as u32,
-        crate::types::FILL_INSTRUCTION_LENGTH,
+        crate::constants::FILL_INSTRUCTION_LENGTH,
         "golden FillInstruction vector has the wrong length"
     );
     assert_eq!(
@@ -298,7 +296,7 @@ fn fill_instruction_recipient_round_trips_with_227_byte_format() {
 
     assert_eq!(
         payload.len(),
-        crate::types::FILL_INSTRUCTION_LENGTH,
+        crate::constants::FILL_INSTRUCTION_LENGTH,
         "payload must be the FillInstruction wire length"
     );
 

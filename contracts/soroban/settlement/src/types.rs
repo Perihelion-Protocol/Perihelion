@@ -2,11 +2,7 @@
 
 use soroban_sdk::{contracttype, Address, Bytes, BytesN};
 
-pub use crate::constants::{
-    CANCEL_INTENT_LENGTH, CANCEL_REASON_ADMIN, CANCEL_REASON_EXPIRED, CANCEL_REASON_INVALID,
-    FILL_CONFIRMED_LENGTH, FILL_INSTRUCTION_LENGTH, MSG_CANCEL_INTENT, MSG_FILL_CONFIRMED,
-    MSG_FILL_INSTRUCTION, PROTOCOL_VERSION,
-};
+pub use crate::constants::{CANCEL_REASON_EXPIRED, CANCEL_REASON_INVALID};
 
 /// Deterministic policy rejection codes emitted in `fill_instruction_rejected`
 /// (issues #1063, #1064). These are terminal: the transport nonce is consumed
@@ -80,6 +76,9 @@ pub enum DataKey {
     GuardianLastPauseAt,
     /// Trusted remote OApp (the EVM escrow) per source endpoint id.
     Peer(u32),
+    /// Set once an eid has ever had a trusted peer. Keeps the zero-delay
+    /// bootstrap path (issue #1115) available only for a never-configured eid.
+    PeerEverSet(u32),
     /// Pending peer change proposed by admin, awaiting approval after delay.
     /// Stores (eid, proposed_peer, proposed_at_timestamp). Issue #165.
     PendingPeer(u32),
@@ -153,6 +152,12 @@ pub enum DataKey {
     Settled(BytesN<32>),
     /// Terminal idempotency marker: set iff the intent was cancelled.
     Cancelled(BytesN<32>),
+    /// Reason code (`CANCEL_REASON_*`) recorded alongside the `Cancelled` marker.
+    CancelReason(BytesN<32>),
+    /// Origin eid of a rejected FillInstruction (issue #1062). Lets the permissionless
+    /// `cancel_rejected_intent` dispatch the refund back to the right chain. Removed
+    /// once the CancelIntent has been dispatched, so the refund goes out once.
+    RejectedEid(BytesN<32>),
     /// Terminal rejection tombstone (issues #1063, #1064): set iff an inbound
     /// FillInstruction was deterministically rejected by policy. Consumes the
     /// transport nonce and prevents re-registration; a CancelIntent may then be
@@ -334,6 +339,9 @@ pub struct CancelInstruction {
 }
 
 /// Tagged inbound message handed to `lz_receive`.
+// The FillInstruction variant is intentionally inline: boxing it would change the
+// `contracttype` representation that clients encode against.
+#[allow(clippy::large_enum_variant)]
 #[contracttype]
 #[derive(Clone)]
 pub enum LzMessage {

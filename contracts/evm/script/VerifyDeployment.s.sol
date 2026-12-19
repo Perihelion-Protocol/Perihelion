@@ -68,15 +68,9 @@ contract VerifyDeployment is Script {
                 escrow.rollingWindowCapPerAsset(asset) == cfg.assetRollingWindowCaps[i],
                 "VerifyDeployment: rolling-window cap does not match config"
             );
-        }
-        if (cfg.assetRollingWindowCaps.length > 0) {
-            bool anyCap;
-            for (uint256 i = 0; i < cfg.assetRollingWindowCaps.length; i++) {
-                if (cfg.assetRollingWindowCaps[i] > 0) anyCap = true;
-            }
-            if (anyCap) {
+            if (cfg.assetRollingWindowCaps[i] > 0) {
                 require(
-                    escrow.rollingWindowDuration() == cfg.rollingWindowDuration,
+                    escrow.rollingWindowDurationPerAsset(asset) == cfg.rollingWindowDuration,
                     "VerifyDeployment: rolling-window duration does not match config"
                 );
             }
@@ -103,7 +97,6 @@ contract VerifyDeployment is Script {
         console2.log("  pendingOwner:", escrow.pendingOwner());
         console2.log("  guardian:", escrow.guardian());
         console2.log("  confirmationGrace (s):", escrow.confirmationGrace());
-        console2.log("  rollingWindowDuration (s):", escrow.rollingWindowDuration());
         console2.log("  stellarEid:", escrow.stellarEid());
         console2.logBytes32(escrow.stellarPeer());
         console2.log("Verification passed.");

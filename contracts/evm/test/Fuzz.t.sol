@@ -49,7 +49,7 @@ contract PerihelionEscrowFuzzTest is Test {
             sourceChainId: block.chainid,
             sourceAsset: address(token),
             sourceAmount: amount,
-            destAsset: "USDC:GA5Z",
+            destAsset: "USDC:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
             // The contract rejects minDestAmount above 2^127-1 (AmountTooLarge).
             minDestAmount: amount > (type(uint128).max >> 1) ? (type(uint128).max >> 1) : amount,
             deadline: deadline,

@@ -37,6 +37,14 @@ mod event_shape_spec;
 mod ttl_archival;
 
 pub use constants::*;
+
+/// Solver-reputation EWMA smoothing: `ewma = (ewma * (DENOM - NUM) + sample * NUM) / DENOM`.
+/// `NUM / DENOM` is the weight of the newest latency sample (1/10 here).
+/// Local to the contract (not a cross-chain protocol constant), so kept out of
+/// the generated `constants.rs`.
+const REPUTATION_EWMA_WEIGHT_NUM: u64 = 1;
+const REPUTATION_EWMA_WEIGHT_DENOM: u64 = 10;
+
 pub use endpoint::{EndpointClient, LzEndpoint};
 pub use error::PerihelionError;
 pub use types::*;
@@ -317,8 +325,10 @@ impl Perihelion {
 
         // Issue #16/#18: emit an event so deployment tooling and off-chain
         // monitors can confirm the configured roles without polling storage.
-        env.events()
-            .publish((events::initialized(&env),), (admin, endpoint, native_token));
+        env.events().publish(
+            (events::initialized(&env),),
+            (admin, endpoint, native_token),
+        );
     }
 
     // --- Admin configuration ---------------------------------------------------
@@ -357,7 +367,7 @@ impl Perihelion {
         Self::bump_instance(&env);
         let admin = Self::require_admin(&env)?;
         admin.require_auth();
-        if delay < MIN_PEER_CHANGE_DELAY || delay > MAX_PEER_CHANGE_DELAY {
+        if !(MIN_PEER_CHANGE_DELAY..=MAX_PEER_CHANGE_DELAY).contains(&delay) {
             return Err(PerihelionError::InvalidDelay);
         }
 
@@ -513,10 +523,7 @@ impl Perihelion {
     ) -> Result<Option<(Address, u64, u64, u64)>, PerihelionError> {
         let endpoint: Option<Address> = env.storage().instance().get(&DataKey::PendingEndpoint);
         let time: Option<u64> = env.storage().instance().get(&DataKey::PendingEndpointTime);
-        let delay: Option<u64> = env
-            .storage()
-            .instance()
-            .get(&DataKey::PendingEndpointDelay);
+        let delay: Option<u64> = env.storage().instance().get(&DataKey::PendingEndpointDelay);
 
         Ok(match (endpoint, time, delay) {
             (Some(e), Some(t), Some(d)) => {
@@ -561,11 +568,12 @@ impl Perihelion {
         // `delay = 0` so a fresh corridor can go live in one ledger. Every
         // rotation (Peer(eid) already set) still requires the full delay.
         let is_bootstrap = !env.storage().instance().has(&DataKey::Peer(eid))
-            && !env
-                .storage()
-                .instance()
-                .has(&DataKey::PeerEverSet(eid));
-        let min_delay = if is_bootstrap { 0 } else { MIN_PEER_CHANGE_DELAY };
+            && !env.storage().instance().has(&DataKey::PeerEverSet(eid));
+        let min_delay = if is_bootstrap {
+            0
+        } else {
+            MIN_PEER_CHANGE_DELAY
+        };
         if !(min_delay..=MAX_PEER_CHANGE_DELAY).contains(&delay) {
             return Err(PerihelionError::InvalidDelay);
         }
@@ -679,7 +687,9 @@ impl Perihelion {
             .set(&DataKey::Peer(eid), &proposed_peer);
         // Issue #1115: remember that this eid has had a peer so the bootstrap
         // path (delay = 0) is never available again for it.
-        env.storage().instance().set(&DataKey::PeerEverSet(eid), &true);
+        env.storage()
+            .instance()
+            .set(&DataKey::PeerEverSet(eid), &true);
         env.storage().instance().remove(&DataKey::PendingPeer(eid));
         env.storage()
             .instance()
@@ -757,13 +767,13 @@ impl Perihelion {
     /// Emits `admin_transfer_started(old, new)` (issue #16).
     ///
     /// # Errors
-    /// - `AdminTransferToSelf` if `new_admin` equals the current admin
+    /// - `AdminUnchanged` if `new_admin` equals the current admin
     pub fn set_admin(env: Env, new_admin: Address) -> Result<(), PerihelionError> {
         Self::bump_instance(&env);
         let current = Self::require_admin(&env)?;
         current.require_auth();
         if new_admin == current {
-            return Err(PerihelionError::AdminTransferToSelf);
+            return Err(PerihelionError::AdminUnchanged);
         }
         // Issue #1114: role separation must hold on the admin side too. An
         // endpoint that also becomes admin collapses two trust domains into one.
@@ -851,7 +861,9 @@ impl Perihelion {
         Self::require_admin(&env)?.require_auth();
         env.storage().instance().set(&DataKey::Paused, &paused);
         // An admin unpause clears any guardian pause expiry (issue #1072).
-        env.storage().instance().remove(&DataKey::GuardianPauseExpiry);
+        env.storage()
+            .instance()
+            .remove(&DataKey::GuardianPauseExpiry);
         env.events().publish((events::paused_set(&env),), (paused,));
         Ok(())
     }
@@ -887,7 +899,7 @@ impl Perihelion {
     ///
     /// # Errors
     /// - `NotInitialized` if no guardian is configured
-    /// - `GuardianCooldown` if the cooldown has not elapsed
+    /// - `GuardianCooldownActive` if the cooldown has not elapsed
     pub fn pause(env: Env) -> Result<(), PerihelionError> {
         Self::bump_instance(&env);
         let guardian: Address = env
@@ -901,18 +913,21 @@ impl Perihelion {
         if let Some(last) = env
             .storage()
             .instance()
-            .get::<DataKey, u64>(&DataKey::GuardianLastPause)
+            .get::<DataKey, u64>(&DataKey::GuardianLastPauseAt)
         {
             if now < last.saturating_add(GUARDIAN_PAUSE_COOLDOWN) {
-                return Err(PerihelionError::GuardianCooldown);
+                return Err(PerihelionError::GuardianCooldownActive);
             }
         }
 
         env.storage().instance().set(&DataKey::Paused, &true);
+        env.storage().instance().set(
+            &DataKey::GuardianPauseExpiry,
+            &now.saturating_add(GUARDIAN_PAUSE_TTL),
+        );
         env.storage()
             .instance()
-            .set(&DataKey::GuardianPauseExpiry, &now.saturating_add(GUARDIAN_PAUSE_TTL));
-        env.storage().instance().set(&DataKey::GuardianLastPause, &now);
+            .set(&DataKey::GuardianLastPauseAt, &now);
         env.events().publish((events::paused_set(&env),), (true,));
         Ok(())
     }
@@ -1024,11 +1039,7 @@ impl Perihelion {
     /// `quote_lz_fee` encode a default blob with `DEFAULT_LZ_RECEIVE_GAS`.
     ///
     /// Emits `enforced_options_set(eid, options)` event.
-    pub fn set_enforced_options(
-        env: Env,
-        eid: u32,
-        options: Bytes,
-    ) -> Result<(), PerihelionError> {
+    pub fn set_enforced_options(env: Env, eid: u32, options: Bytes) -> Result<(), PerihelionError> {
         Self::bump_instance(&env);
         Self::require_admin(&env)?.require_auth();
         env.storage()
@@ -1100,7 +1111,11 @@ impl Perihelion {
     /// - `max_amount`: maximum amount a single intent can register (0 = unlimited)
     ///
     /// Emits `max_intent_amount_set(token, max_amount)` event.
-    pub fn set_max_intent_amount(env: Env, token: Address, max_amount: i128) -> Result<(), PerihelionError> {
+    pub fn set_max_intent_amount(
+        env: Env,
+        token: Address,
+        max_amount: i128,
+    ) -> Result<(), PerihelionError> {
         Self::bump_instance(&env);
         Self::require_admin(&env)?.require_auth();
         if max_amount < 0 {
@@ -1159,8 +1174,10 @@ impl Perihelion {
         env.storage()
             .instance()
             .set(&DataKey::RollingWindowCap(token.clone()), &cap);
-        env.events()
-            .publish((events::rolling_window_cap_set(&env),), (token, duration, cap));
+        env.events().publish(
+            (events::rolling_window_cap_set(&env),),
+            (token, duration, cap),
+        );
         Ok(())
     }
 
@@ -1190,7 +1207,9 @@ impl Perihelion {
         let storage = env.storage().instance();
 
         // Clear the breached window's bucket (issue #711).
-        if let Some(window_start) = storage.get::<DataKey, u64>(&DataKey::LatestWindowStart(token.clone())) {
+        if let Some(window_start) =
+            storage.get::<DataKey, u64>(&DataKey::LatestWindowStart(token.clone()))
+        {
             storage.remove(&DataKey::RollingWindowBucket(token.clone(), window_start));
         }
 
@@ -1200,7 +1219,10 @@ impl Perihelion {
             .unwrap_or(0);
         if duration > 0 {
             let new_window_start = (now / duration) * duration;
-            storage.set(&DataKey::LatestWindowStart(token.clone()), &new_window_start);
+            storage.set(
+                &DataKey::LatestWindowStart(token.clone()),
+                &new_window_start,
+            );
         }
 
         storage.set(&DataKey::RollingWindowTriggered(token.clone()), &false);
@@ -1640,9 +1662,7 @@ impl Perihelion {
         // Update solver reputation (PROPOSED Phase 3). Latency is measured from
         // the intent's registration ledger to the fill ledger (issue #1068), not
         // from the dispatch delay.
-        let fill_latency = rec
-            .fill_ledger
-            .saturating_sub(rec.registered_ledger);
+        let fill_latency = rec.fill_ledger.saturating_sub(rec.registered_ledger);
         Self::update_solver_reputation(&env, &solver, fill_latency)?;
 
         // Pay the dispatch keeper reward to the caller.  This mirrors the
@@ -1751,9 +1771,7 @@ impl Perihelion {
         // confirmation_sent and update reputation like dispatch_confirmation does.
         // Latency is measured from the intent's registration ledger to the fill
         // ledger (issue #1068), not from the just-set fill_ledger (always 0).
-        let fill_latency = rec
-            .fill_ledger
-            .saturating_sub(rec.registered_ledger);
+        let fill_latency = rec.fill_ledger.saturating_sub(rec.registered_ledger);
         Self::update_solver_reputation(&env, &solver, fill_latency)?;
 
         // Refresh TTLs touched by this call.
@@ -1862,8 +1880,10 @@ impl Perihelion {
             Self::max_ttl(&env) / 2,
             Self::max_ttl(&env),
         );
+        Self::record_cancel_reason(&env, &intent_hash, CANCEL_REASON_EXPIRED as u32);
 
-        let fee_paid = Self::send_cancel(&env, &caller, &rec, types::CANCEL_REASON_EXPIRED, lz_fee)?;
+        let fee_paid =
+            Self::send_cancel(&env, &caller, &rec, types::CANCEL_REASON_EXPIRED, lz_fee)?;
 
         // Pay the configured keeper reward after cancellation bookkeeping. Soroban
         // invocations are atomic: if this transfer fails because the reserve is
@@ -1954,17 +1974,62 @@ impl Perihelion {
             return Err(PerihelionError::AlreadyFilled);
         }
 
-        // The return-path eid is the transport origin recorded at rejection.
-        // It is not stored on a rejected intent, so the caller supplies it via
-        // the peer lookup: dispatch to the eid whose peer is registered. We
-        // cannot recover it from storage, so require the caller to pass it
-        // through the intent hash's originating corridor by scanning is not
-        // possible; instead the rejection event carries src_eid and the caller
-        // must use `cancel_rejected_intent_for_eid`.
-        Err(PerihelionError::IntentNotFound)
+        // The return-path eid is the transport origin recorded at rejection. It is
+        // removed once the CancelIntent is dispatched, so the refund goes out once.
+        let src_eid: u32 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::RejectedEid(intent_hash.clone()))
+            .ok_or(PerihelionError::IntentNotFound)?;
+
+        let message = encode_cancel_intent(&env, &intent_hash, types::CANCEL_REASON_INVALID);
+        Self::dispatch(&env, &caller, src_eid, message, lz_fee)?;
+        env.storage()
+            .persistent()
+            .remove(&DataKey::RejectedEid(intent_hash.clone()));
+
+        env.events()
+            .publish((events::CANCELLED, intent_hash), (src_eid, 0u64));
+        Ok(())
     }
 
     // --- Views -----------------------------------------------------------------
+
+    /// Current admin address.
+    pub fn admin(env: Env) -> Result<Address, PerihelionError> {
+        Self::require_admin(&env)
+    }
+
+    /// Hot guardian address, if one has been configured.
+    pub fn guardian(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::Guardian)
+    }
+
+    /// Reason code recorded when the intent was cancelled (`CANCEL_REASON_*`),
+    /// or `None` if it has not been cancelled.
+    pub fn get_cancel_reason(env: Env, intent_hash: BytesN<32>) -> Option<u32> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::CancelReason(intent_hash))
+    }
+
+    /// Remember the origin eid of a rejected intent so its refund can be dispatched.
+    fn record_rejected_eid(env: &Env, intent_hash: &BytesN<32>, src_eid: u32) {
+        let key = DataKey::RejectedEid(intent_hash.clone());
+        env.storage().persistent().set(&key, &src_eid);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, Self::max_ttl(env) / 2, Self::max_ttl(env));
+    }
+
+    /// Persist the cancel reason next to the `Cancelled` marker, with the same TTL.
+    fn record_cancel_reason(env: &Env, intent_hash: &BytesN<32>, reason: u32) {
+        let key = DataKey::CancelReason(intent_hash.clone());
+        env.storage().persistent().set(&key, &reason);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, Self::max_ttl(env) / 2, Self::max_ttl(env));
+    }
 
     /// True if the intent has been settled (filled).
     pub fn is_settled(env: Env, intent_hash: BytesN<32>) -> bool {
@@ -2530,20 +2595,30 @@ impl Perihelion {
     /// # Parameters
     /// - `asset`: the destination asset address to check caps for (issue #929)
     /// - `amount`: the intent amount to validate
-    fn enforce_value_caps(env: &Env, asset: &Address, amount: i128) -> Result<bool, PerihelionError> {
+    fn enforce_value_caps(
+        env: &Env,
+        asset: &Address,
+        amount: i128,
+    ) -> Result<bool, PerihelionError> {
         let storage = env.storage().instance();
 
         // Check 1: Per-intent maximum per asset
-        if let Some(max_amount) = storage.get::<DataKey, i128>(&DataKey::MaxIntentAmount(asset.clone())) {
+        if let Some(max_amount) =
+            storage.get::<DataKey, i128>(&DataKey::MaxIntentAmount(asset.clone()))
+        {
             if max_amount > 0 && amount > max_amount {
                 return Err(PerihelionError::ExceedsMaxIntentAmount);
             }
         }
 
         // Check 2: Rolling-window cap (disabled if duration is zero)
-        if let Some(duration) = storage.get::<DataKey, u64>(&DataKey::RollingWindowDuration(asset.clone())) {
+        if let Some(duration) =
+            storage.get::<DataKey, u64>(&DataKey::RollingWindowDuration(asset.clone()))
+        {
             if duration > 0 {
-                if let Some(cap) = storage.get::<DataKey, i128>(&DataKey::RollingWindowCap(asset.clone())) {
+                if let Some(cap) =
+                    storage.get::<DataKey, i128>(&DataKey::RollingWindowCap(asset.clone()))
+                {
                     if cap > 0 {
                         // A tripped breaker stays tripped until an admin resets it.
                         if storage
@@ -2565,14 +2640,20 @@ impl Perihelion {
                             storage.set(&DataKey::LatestWindowStart(asset.clone()), &window_start);
                             // Leaving the memoized window: drop its bucket so that at most
                             // one bucket exists, however many quiet windows pass (#905).
-                            storage.remove(&DataKey::RollingWindowBucket(asset.clone(), latest_window_start));
+                            storage.remove(&DataKey::RollingWindowBucket(
+                                asset.clone(),
+                                latest_window_start,
+                            ));
                         }
 
                         // Compare this intent's amount against the cap BEFORE
                         // mutating the bucket, so a rejected amount is never
                         // recorded (#1062). The bucket holds accepted amounts only.
                         let current_accumulated = storage
-                            .get::<DataKey, i128>(&DataKey::RollingWindowBucket(asset.clone(), window_start))
+                            .get::<DataKey, i128>(&DataKey::RollingWindowBucket(
+                                asset.clone(),
+                                window_start,
+                            ))
                             .unwrap_or(0);
                         let accumulated = current_accumulated
                             .checked_add(amount)
@@ -2597,7 +2678,10 @@ impl Perihelion {
                         }
 
                         // Accepted: record the amount in the window bucket.
-                        storage.set(&DataKey::RollingWindowBucket(asset.clone(), window_start), &accumulated);
+                        storage.set(
+                            &DataKey::RollingWindowBucket(asset.clone(), window_start),
+                            &accumulated,
+                        );
                     }
                 }
             }
@@ -2624,7 +2708,12 @@ impl Perihelion {
         if fi.min_dest_amount <= 0 {
             // Deterministic policy rejection: tombstone and acknowledge so the
             // packet is not retried forever (issue #1063).
-            Self::tombstone_rejected(env, transport_src_eid, &fi.intent_hash, PerihelionError::InvalidAmount);
+            Self::tombstone_rejected(
+                env,
+                transport_src_eid,
+                &fi.intent_hash,
+                PerihelionError::InvalidAmount,
+            );
             return Ok(());
         }
         // Reject deadlines that are unreasonably far in the future. This bounds
@@ -2632,7 +2721,12 @@ impl Perihelion {
         // state-bloat attacks that pin MAX_TTL entries via far-future deadlines.
         let now = env.ledger().timestamp();
         if fi.deadline > now.saturating_add(MAX_DEADLINE_HORIZON) {
-            Self::tombstone_rejected(env, transport_src_eid, &fi.intent_hash, PerihelionError::DeadlineTooFar);
+            Self::tombstone_rejected(
+                env,
+                transport_src_eid,
+                &fi.intent_hash,
+                PerihelionError::DeadlineTooFar,
+            );
             return Ok(());
         }
         // Reject deadlines that are already (nearly) past (issue #1064). A fill
@@ -2641,7 +2735,12 @@ impl Perihelion {
         // only spend rent on a dead record and emit a `registered` event no
         // solver can act on. Tombstone it instead so a CancelIntent can be sent.
         if fi.deadline <= now.saturating_add(MIN_DISPATCH_WINDOW) {
-            Self::tombstone_rejected(env, transport_src_eid, &fi.intent_hash, PerihelionError::IntentExpired);
+            Self::tombstone_rejected(
+                env,
+                transport_src_eid,
+                &fi.intent_hash,
+                PerihelionError::IntentExpired,
+            );
             return Ok(());
         }
 
@@ -2669,7 +2768,12 @@ impl Perihelion {
             // Missing peer is a deterministic policy rejection: no retry of this
             // packet can succeed until an admin configures the peer, and the
             // intent would be permanently stranded (issue #1063). Tombstone it.
-            Self::tombstone_rejected(env, transport_src_eid, &fi.intent_hash, PerihelionError::UntrustedPeer);
+            Self::tombstone_rejected(
+                env,
+                transport_src_eid,
+                &fi.intent_hash,
+                PerihelionError::UntrustedPeer,
+            );
             return Ok(());
         }
 
@@ -2693,6 +2797,8 @@ impl Perihelion {
                     Self::max_ttl(env) / 2,
                     Self::max_ttl(env),
                 );
+                Self::record_cancel_reason(env, &fi.intent_hash, CANCEL_REASON_INVALID as u32);
+                Self::record_rejected_eid(env, &fi.intent_hash, transport_src_eid);
                 env.events().publish(
                     (events::value_cap_rejected(env), fi.intent_hash.clone()),
                     (transport_src_eid, fi.min_dest_amount),
@@ -2787,6 +2893,7 @@ impl Perihelion {
                 Self::max_ttl(env) / 2,
                 Self::max_ttl(env),
             );
+            Self::record_cancel_reason(env, &ci.intent_hash, ci.reason);
             env.events().publish(
                 (
                     events::cancelled_before_registration(env),
@@ -2807,6 +2914,7 @@ impl Perihelion {
                 Self::max_ttl(env) / 2,
                 Self::max_ttl(env),
             );
+            Self::record_cancel_reason(env, &ci.intent_hash, ci.reason);
             env.events().publish(
                 (events::cancelled_inbound(env), ci.intent_hash.clone()),
                 (rec.src_eid,),
@@ -2870,19 +2978,13 @@ impl Perihelion {
     /// #1064): write a `Cancelled` tombstone so a later registration is ignored
     /// and a CancelIntent can be dispatched, then emit
     /// `fill_instruction_rejected(hash, code)`. No `Intent` record is written.
-    fn tombstone_rejected(
-        env: &Env,
-        src_eid: u32,
-        intent_hash: &BytesN<32>,
-        e: PerihelionError,
-    ) {
+    fn tombstone_rejected(env: &Env, src_eid: u32, intent_hash: &BytesN<32>, e: PerihelionError) {
         let marker = DataKey::Cancelled(intent_hash.clone());
         env.storage().persistent().set(&marker, &true);
-        env.storage().persistent().extend_ttl(
-            &marker,
-            Self::max_ttl(env) / 2,
-            Self::max_ttl(env),
-        );
+        env.storage()
+            .persistent()
+            .extend_ttl(&marker, Self::max_ttl(env) / 2, Self::max_ttl(env));
+        Self::record_rejected_eid(env, intent_hash, src_eid);
         env.events().publish(
             (events::fill_instruction_rejected(env), intent_hash.clone()),
             (src_eid, e as u32),
@@ -2972,6 +3074,7 @@ impl Perihelion {
                 .unwrap_or(SolverReputationRecord {
                     fill_count: 0,
                     success_count: 0,
+                    samples: 0,
                     ewma_latency: 0,
                 });
 
@@ -2980,7 +3083,10 @@ impl Perihelion {
             // First sample: seed the EWMA directly.
             rep.ewma_latency = latency_i128;
         } else {
-            rep.ewma_latency = (rep.ewma_latency * 9 + latency_i128) / 10;
+            let keep = (REPUTATION_EWMA_WEIGHT_DENOM - REPUTATION_EWMA_WEIGHT_NUM) as i128;
+            rep.ewma_latency = (rep.ewma_latency * keep
+                + latency_i128 * REPUTATION_EWMA_WEIGHT_NUM as i128)
+                / REPUTATION_EWMA_WEIGHT_DENOM as i128;
         }
 
         rep.fill_count = rep.fill_count.saturating_add(1);

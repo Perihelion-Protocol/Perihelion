@@ -45,7 +45,7 @@ contract DeployScriptsTest is Test {
         assertEq(escrow.stellarPeer(), bytes32(uint256(0xabc)));
         assertEq(escrow.guardian(), address(0xa1));
         assertEq(escrow.confirmationGrace(), 7200);
-        assertEq(escrow.rollingWindowDuration(), 86400);
+        assertEq(escrow.rollingWindowDurationPerAsset(ASSET), 86400);
         assertTrue(escrow.assetAllowed(ASSET));
         assertEq(escrow.maxIntentAmountPerAsset(ASSET), 1_000_000);
         assertEq(escrow.rollingWindowCapPerAsset(ASSET), 5_000_000);
@@ -74,11 +74,11 @@ contract DeployScriptsTest is Test {
 
         PerihelionEscrow.Intent memory intent = PerihelionEscrow.Intent({
             user: user,
-            destination: "GUSERSTELLAR",
+            destination: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
             sourceChainId: block.chainid,
             sourceAsset: ASSET,
             sourceAmount: 100_000,
-            destAsset: "USDC:GA5Z",
+            destAsset: "USDC:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
             minDestAmount: 99_000,
             deadline: block.timestamp + 600,
             nonce: 1,

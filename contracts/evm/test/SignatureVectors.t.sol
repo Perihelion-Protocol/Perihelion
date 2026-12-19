@@ -233,6 +233,7 @@ contract MockERC1271Wallet {
         Revert, // revert on isValidSignature
         ReturnEmpty, // return zero-length data
         ReturnShort // return fewer than 32 bytes
+
     }
 
     Mode internal immutable mode;

@@ -199,7 +199,11 @@ test("GET /intents paginates with nextCursor and round-trips without overlap or 
   assert.ok(Array.isArray(first.records), "response should have a records array");
   assert.ok(first.records.every((r) => r.status === "pending"));
   assert.ok(first.records.length > 0, "first page should contain records");
-  assert.equal(typeof first.nextCursor, "string", "nextCursor should be present when more records remain");
+  assert.equal(
+    typeof first.nextCursor,
+    "string",
+    "nextCursor should be present when more records remain",
+  );
 
   const secondRes = await fetch(
     `${BASE}/intents?status=pending&limit=2&cursor=${encodeURIComponent(first.nextCursor!)}`,

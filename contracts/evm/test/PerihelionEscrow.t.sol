@@ -470,10 +470,10 @@ contract PerihelionEscrowTest is Test {
     event OwnershipTransferCancelled(address indexed previousOwner);
     event EnforcedOptionsSet(bytes options);
     event Skimmed(address indexed token, address indexed to, uint256 amount);
-    event TransferDeferred(
-        bytes32 indexed intentHash, address indexed token, address indexed recipient, uint256 amount
+    event TransferDeferred(address indexed token, address indexed recipient, uint256 amount);
+    event Claimed(
+        address indexed token, address indexed recipient, address indexed to, uint256 amount
     );
-    event Claimed(address indexed token, address indexed to, uint256 amount);
 
     function setUp() public {
         endpoint = new MockEndpoint();
@@ -603,8 +603,8 @@ contract PerihelionEscrowTest is Test {
         assertEq(endpoint.sendCount(), 1);
         assertEq(endpoint.lastDstEid(), STELLAR_EID);
         assertEq(endpoint.lastReceiver(), STELLAR_PEER);
-        // The escrow forwards only the quoted fee (0 with the mock) and refunds the rest.
-        assertEq(endpoint.lastNativeFee(), 0);
+        // The escrow forwards exactly the quoted fee (0.01 ether with the mock) and refunds the rest.
+        assertEq(endpoint.lastNativeFee(), 0.01 ether);
         assertEq(endpoint.lastRefundAddress(), solver);
 
         bytes memory message = endpoint.lastMessage();
@@ -849,12 +849,14 @@ contract PerihelionEscrowTest is Test {
     function test_RevertWhen_SetRollingWindowCapForAssetNotAllowed() public {
         MockERC20 unknownToken = new MockERC20();
         vm.expectRevert(PerihelionEscrow.AssetNotAllowed.selector);
-        escrow.setRollingWindowCapForAsset(address(unknownToken), 1_000);
+        escrow.setRollingWindowCapForAsset(address(unknownToken), 3600, 1_000);
     }
 
     /// @notice Full flow: allowlist -> set caps -> disallow (caps/bucket cleared)
     ///         -> re-allow (caps stay zero until explicitly reconfigured).
     function test_DisallowAssetClearsCapsAndReAllowRequiresReconfiguration() public {
+        // The window duration must not exceed the current timestamp.
+        vm.warp(1 days);
         MockERC20 newToken = new MockERC20();
         newToken.mint(user, 1_000_000);
         vm.prank(user);
@@ -863,35 +865,35 @@ contract PerihelionEscrowTest is Test {
         // 1. Allowlist and configure caps.
         escrow.setAssetAllowed(address(newToken), true);
         escrow.setMaxIntentAmountPerAsset(address(newToken), 500_000);
-        escrow.setRollingWindowCapForAsset(address(newToken), 400_000);
+        escrow.setRollingWindowCapForAsset(address(newToken), 3600, 400_000);
 
         assertEq(escrow.maxIntentAmountPerAsset(address(newToken)), 500_000);
-        assertEq(escrow.rollingWindowCap(address(newToken)), 400_000);
+        assertEq(escrow.rollingWindowCapPerAsset(address(newToken)), 400_000);
 
         // 2. Disallow: per-asset cap, window cap and rolling bucket are cleared.
         escrow.setAssetAllowed(address(newToken), false);
         assertFalse(escrow.assetAllowed(address(newToken)));
         assertEq(escrow.maxIntentAmountPerAsset(address(newToken)), 0);
-        assertEq(escrow.rollingWindowCap(address(newToken)), 0);
-        assertEq(escrow.rollingWindowUsed(address(newToken)), 0);
+        assertEq(escrow.rollingWindowCapPerAsset(address(newToken)), 0);
+        assertEq(escrow.rollingWindowDurationPerAsset(address(newToken)), 0);
 
         // 3. Re-allow: caps stay at zero until explicitly reconfigured.
         escrow.setAssetAllowed(address(newToken), true);
         assertTrue(escrow.assetAllowed(address(newToken)));
         assertEq(escrow.maxIntentAmountPerAsset(address(newToken)), 0);
-        assertEq(escrow.rollingWindowCap(address(newToken)), 0);
+        assertEq(escrow.rollingWindowCapPerAsset(address(newToken)), 0);
 
         // With a zero cap, locking against the re-allowed asset is rejected.
         PerihelionEscrow.Intent memory intent = _intent();
         intent.sourceAsset = address(newToken);
         bytes memory sig = _sign(intent);
         vm.prank(solver);
-        vm.expectRevert(PerihelionEscrow.IntentTooLarge.selector);
+        vm.expectRevert(PerihelionEscrow.AssetCapNotConfigured.selector);
         escrow.lock{ value: 0.01 ether }(intent, sig);
 
         // Explicit reconfiguration restores usability.
         escrow.setMaxIntentAmountPerAsset(address(newToken), type(uint256).max);
-        escrow.setRollingWindowCapForAsset(address(newToken), type(uint256).max);
+        escrow.setRollingWindowCapForAsset(address(newToken), 3600, type(uint256).max);
         vm.prank(solver);
         escrow.lock{ value: 0.01 ether }(intent, sig);
         assertEq(newToken.balanceOf(address(escrow)), 100_000);
@@ -1868,11 +1870,7 @@ contract PerihelionEscrowTest is Test {
     }
 
     /// @dev First index of `needle` in `haystack`, or type(uint256).max.
-    function _indexOf(bytes memory haystack, bytes memory needle)
-        internal
-        pure
-        returns (uint256)
-    {
+    function _indexOf(bytes memory haystack, bytes memory needle) internal pure returns (uint256) {
         if (needle.length == 0 || haystack.length < needle.length) {
             return type(uint256).max;
         }
@@ -2424,7 +2422,7 @@ contract PerihelionEscrowTest is Test {
         blk.setBlocked(solver, true);
 
         vm.expectEmit(true, true, true, true);
-        emit TransferDeferred(h, address(blk), solver, 100_000);
+        emit TransferDeferred(address(blk), solver, 100_000);
         _confirm(h, solver, 1);
 
         // Lock is finalised and the invariant holds across the deferral.
@@ -2442,8 +2440,8 @@ contract PerihelionEscrowTest is Test {
         // Once unblocked, the solver pulls the funds — to a different address.
         blk.setBlocked(solver, false);
         address fresh = address(0xF00D);
-        vm.expectEmit(true, true, false, true);
-        emit Claimed(address(blk), fresh, 100_000);
+        vm.expectEmit(true, true, true, true);
+        emit Claimed(address(blk), solver, fresh, 100_000);
         vm.prank(solver);
         escrow.claim(address(blk), fresh);
 
@@ -2461,7 +2459,7 @@ contract PerihelionEscrowTest is Test {
         blk.setBlocked(user, true);
 
         vm.expectEmit(true, true, true, true);
-        emit TransferDeferred(h, address(blk), user, 100_000);
+        emit TransferDeferred(address(blk), user, 100_000);
         _cancel(h, 1);
 
         (,,,,,,, bool refunded) = escrow.locks(h);
@@ -2488,7 +2486,7 @@ contract PerihelionEscrowTest is Test {
 
         vm.warp(intent.deadline + escrow.confirmationGrace());
         vm.expectEmit(true, true, true, true);
-        emit TransferDeferred(h, address(blk), user, 100_000);
+        emit TransferDeferred(address(blk), user, 100_000);
         escrow.cancelExpired(h);
 
         (,,,,,,, bool refunded) = escrow.locks(h);

@@ -10,8 +10,6 @@
 //! drift between the table and the code, fails a test instead of only being
 //! caught by someone reading the source. See `docs/EVENT-SHAPES.md`.
 
-#![cfg(test)]
-
 extern crate std;
 
 use super::*;
@@ -347,18 +345,19 @@ fn initialized_event_carries_all_constructor_args() {
     let events = s.env.events().all();
     let found = events.iter().any(|(_, topics, data)| {
         let topic_matches = topics.len() == 1
-            && topics
-                .iter()
-                .any(|t| Symbol::try_from_val(&s.env, &t).map(|v| v == topic).unwrap_or(false));
+            && topics.iter().any(|t| {
+                Symbol::try_from_val(&s.env, &t)
+                    .map(|v| v == topic)
+                    .unwrap_or(false)
+            });
         if !topic_matches {
             return false;
         }
-        let payload: (Address, Address, Address) = match <(Address, Address, Address)>::try_from_val(
-            &s.env, &data,
-        ) {
-            Ok(p) => p,
-            Err(_) => return false,
-        };
+        let payload: (Address, Address, Address) =
+            match <(Address, Address, Address)>::try_from_val(&s.env, &data) {
+                Ok(p) => p,
+                Err(_) => return false,
+            };
         payload.0 == admin && payload.1 == endpoint && payload.2 == s.native_token
     });
     assert!(
@@ -371,7 +370,8 @@ fn initialized_event_carries_all_constructor_args() {
 fn endpoint_set_topic() {
     let s = setup();
     let new_endpoint = s.env.register(EventSpecMockEndpoint, ());
-    s.client.propose_endpoint(&new_endpoint);
+    s.client
+        .propose_endpoint(&new_endpoint, &crate::MIN_PEER_CHANGE_DELAY);
     s.env.ledger().with_mut(|li| {
         li.timestamp = 1_000 + MIN_PEER_CHANGE_DELAY + 1;
     });

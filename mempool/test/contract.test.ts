@@ -58,7 +58,10 @@ function responseSchema(pathKey: string, method: string, status: string): object
   const op = paths[pathKey]?.[method];
   if (!op) throw new Error(`spec has no ${method.toUpperCase()} ${pathKey} operation`);
   const schema = op.responses[status]?.content?.["application/json"]?.schema;
-  if (!schema) throw new Error(`spec has no ${status} JSON response documented for ${method.toUpperCase()} ${pathKey}`);
+  if (!schema)
+    throw new Error(
+      `spec has no ${status} JSON response documented for ${method.toUpperCase()} ${pathKey}`,
+    );
   return schema;
 }
 
@@ -125,11 +128,7 @@ test("POST /intents 201 response matches the documented SubmitIntentResponse sch
   const res = await submitSignedIntent();
   assert.equal(res.status, 201);
   const body = await res.json();
-  assertMatchesSchema(
-    responseSchema("/intents", "post", "201"),
-    body,
-    "POST /intents 201 body",
-  );
+  assertMatchesSchema(responseSchema("/intents", "post", "201"), body, "POST /intents 201 body");
 });
 
 test("POST /intents: a duplicate submission returns 201 and overwrites, as documented (no 409)", async () => {
@@ -174,7 +173,11 @@ test("PATCH /intents/:hash/status accepts exactly the documented IntentStatus vo
     // `expired` is only valid once the deadline has passed (#966), and these
     // fresh intents have a future deadline, so it is refused with 409.
     const expected = status === "expired" ? 409 : 200;
-    assert.equal(res.status, expected, `documented status "${status}" must be ${expected === 200 ? "accepted" : "refused before the deadline"}`);
+    assert.equal(
+      res.status,
+      expected,
+      `documented status "${status}" must be ${expected === 200 ? "accepted" : "refused before the deadline"}`,
+    );
   }
   // Lifecycle states the SDK's broader IntentStatus has but the mempool rejects.
   for (const status of ["claimed", "settling", "cancelling"]) {
@@ -205,11 +208,7 @@ test("POST /intents 400 (invalid signature) response matches the documented Erro
   });
   assert.equal(res.status, 400);
   const body = await res.json();
-  assertMatchesSchema(
-    responseSchema("/intents", "post", "400"),
-    body,
-    "POST /intents 400 body",
-  );
+  assertMatchesSchema(responseSchema("/intents", "post", "400"), body, "POST /intents 400 body");
 });
 
 test("GET /intents 200 response matches the documented IntentRecord[] schema, including createdAt", async () => {
@@ -217,7 +216,10 @@ test("GET /intents 200 response matches the documented IntentRecord[] schema, in
 
   const res = await fetch(`${BASE}/intents`);
   assert.equal(res.status, 200);
-  const body = (await res.json()) as { records: Array<Record<string, unknown>>; nextCursor?: string };
+  const body = (await res.json()) as {
+    records: Array<Record<string, unknown>>;
+    nextCursor?: string;
+  };
   assert.ok(body.records && body.records.length > 0);
 
   assertMatchesSchema(responseSchema("/intents", "get", "200"), body, "GET /intents 200 body");
@@ -243,12 +245,23 @@ test("GET /intents supports limit/cursor pagination", async () => {
   await submitSignedIntent();
   await submitSignedIntent();
 
-  const full = (await (await fetch(`${BASE}/intents`)).json()) as { records: unknown[]; nextCursor?: string };
+  const full = (await (await fetch(`${BASE}/intents`)).json()) as {
+    records: unknown[];
+    nextCursor?: string;
+  };
   assert.ok(full.records.length >= 3);
 
-  const page = (await (await fetch(`${BASE}/intents?limit=1&cursor=${(full.records[0] as Record<string, unknown>).hash}`)).json()) as { records: unknown[]; nextCursor?: string };
+  const page = (await (
+    await fetch(
+      `${BASE}/intents?limit=1&cursor=${(full.records[0] as Record<string, unknown>).hash}`,
+    )
+  ).json()) as { records: unknown[]; nextCursor?: string };
   assert.equal(page.records.length, 1);
-  assertMatchesSchema(responseSchema("/intents", "get", "200"), page, "GET /intents paginated body");
+  assertMatchesSchema(
+    responseSchema("/intents", "get", "200"),
+    page,
+    "GET /intents paginated body",
+  );
 });
 
 test("GET /intents?chainId=<other> filters out non-matching intents", async () => {
@@ -294,11 +307,7 @@ test("POST /intents 413 (oversized body) matches the documented ErrorResponse sc
   assert.equal(res.status, 413);
   assert.match(res.headers.get("content-type") ?? "", /application\/json/);
   const body = await res.json();
-  assertMatchesSchema(
-    responseSchema("/intents", "post", "413"),
-    body,
-    "POST /intents 413 body",
-  );
+  assertMatchesSchema(responseSchema("/intents", "post", "413"), body, "POST /intents 413 body");
 });
 
 test("POST /intents 400 (malformed JSON) matches the documented ErrorResponse schema", async () => {
@@ -322,11 +331,7 @@ test("an unknown route returns 404 in the documented ErrorResponse shape", async
   assert.equal(res.status, 404);
   assert.match(res.headers.get("content-type") ?? "", /application\/json/);
   const body = await res.json();
-  assertMatchesSchema(
-    { $ref: "#/components/schemas/ErrorResponse" },
-    body,
-    "404 catch-all body",
-  );
+  assertMatchesSchema({ $ref: "#/components/schemas/ErrorResponse" }, body, "404 catch-all body");
 });
 
 test("GET /intents enforces the documented limit bounds", async () => {
@@ -401,7 +406,11 @@ test("an unresolvable cursor returns the documented 400 with code unresolvable_c
   const res = await fetch(`${BASE}/intents?cursor=0x${"00".repeat(32)}`);
   assert.equal(res.status, 400);
   const body = await res.json();
-  assertMatchesSchema(responseSchema("/intents", "get", "400"), body, "unresolvable cursor 400 body");
+  assertMatchesSchema(
+    responseSchema("/intents", "get", "400"),
+    body,
+    "unresolvable cursor 400 body",
+  );
   assert.equal((body as { code?: string }).code, "unresolvable_cursor");
 });
 
@@ -439,11 +448,19 @@ test("a cursor whose record left the status filter is unresolvable", async () =>
 test("GET /healthz and GET /readyz match their documented schemas", async () => {
   const health = await fetch(`${BASE}/healthz`);
   assert.equal(health.status, 200);
-  assertMatchesSchema(responseSchema("/healthz", "get", "200"), await health.json(), "GET /healthz 200 body");
+  assertMatchesSchema(
+    responseSchema("/healthz", "get", "200"),
+    await health.json(),
+    "GET /healthz 200 body",
+  );
 
   const ready = await fetch(`${BASE}/readyz`);
   assert.equal(ready.status, 200);
-  assertMatchesSchema(responseSchema("/readyz", "get", "200"), await ready.json(), "GET /readyz 200 body");
+  assertMatchesSchema(
+    responseSchema("/readyz", "get", "200"),
+    await ready.json(),
+    "GET /readyz 200 body",
+  );
 });
 
 test("GET /metrics is documented as Prometheus text and exposes the documented gauges", async () => {
@@ -467,7 +484,11 @@ test("GET /metrics with metricsToken configured returns the documented 401 and 2
   try {
     const denied = await fetch("http://localhost:3993/metrics");
     assert.equal(denied.status, 401);
-    assertMatchesSchema(responseSchema("/metrics", "get", "401"), await denied.json(), "GET /metrics 401 body");
+    assertMatchesSchema(
+      responseSchema("/metrics", "get", "401"),
+      await denied.json(),
+      "GET /metrics 401 body",
+    );
 
     const allowed = await fetch("http://localhost:3993/metrics", {
       headers: { authorization: `Bearer ${token}` },
@@ -490,7 +511,11 @@ test("a rate-limited request returns the documented 429 ErrorResponse", async ()
     assert.equal((await fetch("http://localhost:3994/info")).status, 200);
     const res = await fetch("http://localhost:3994/info");
     assert.equal(res.status, 429);
-    assertMatchesSchema({ $ref: "#/components/schemas/ErrorResponse" }, await res.json(), "429 body");
+    assertMatchesSchema(
+      { $ref: "#/components/schemas/ErrorResponse" },
+      await res.json(),
+      "429 body",
+    );
   } finally {
     await limited.stop();
   }

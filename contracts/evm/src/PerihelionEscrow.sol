@@ -76,8 +76,13 @@ interface IERC1271 {
 ///      | AssetAllowed                | asset                    | allowed                                                        | -                              |
 ///      | MaxIntentAmountPerAssetSet  | asset                    | maxAmount                                                      | -                              |
 ///      | RollingWindowCapPerAssetSet | asset                    | duration, cap                                                  | -                              |
-///      | RollingWindowCapTriggered   | -                        | windowStart, accumulated                                       | `rolling_window_cap_triggered` |
-///      | RollingWindowCapReset       | -                        | -                                                              | `rolling_window_cap_reset`     |
+///      | RollingWindowCapTriggered   | asset                    | windowStart, accumulated                                       | `rolling_window_cap_triggered` |
+///      | RollingWindowCapReset       | asset                    | -                                                              | `rolling_window_cap_reset`     |
+///      | EndpointDelegateSet         | delegate                 | -                                                              | -                              |
+///      | EnforcedOptionsSet          | -                        | options                                                        | -                              |
+///      | TransferDeferred            | token, recipient         | amount                                                         | -                              |
+///      | Claimed                     | token, recipient, to     | amount                                                         | -                              |
+///      | IntentRevoked               | intentHash, user         | -                                                              | -                              |
 contract PerihelionEscrow is ILayerZeroReceiver {
     // --- Types ---------------------------------------------------------------
 
@@ -384,7 +389,9 @@ contract PerihelionEscrow is ILayerZeroReceiver {
     ///      instead. The recipient can withdraw later via {claim}.
     event TransferDeferred(address indexed token, address indexed recipient, uint256 amount);
     /// @dev A deferred balance was withdrawn via {claim}.
-    event Claimed(address indexed token, address indexed recipient, address indexed to, uint256 amount);
+    event Claimed(
+        address indexed token, address indexed recipient, address indexed to, uint256 amount
+    );
     event RollingWindowCapTriggered(
         address indexed asset, uint256 windowStart, uint256 accumulated
     );
@@ -592,7 +599,7 @@ contract PerihelionEscrow is ILayerZeroReceiver {
     function setDelegate(address newDelegate) external onlyOwner {
         if (newDelegate == address(0)) revert ZeroAddress();
         endpoint.setDelegate(newDelegate);
-        emit DelegateSet(newDelegate);
+        emit EndpointDelegateSet(newDelegate);
     }
 
     /// @notice Emergency halt / resume. Blocks new locks only; local `cancelExpired`
@@ -662,10 +669,7 @@ contract PerihelionEscrow is ILayerZeroReceiver {
                 delete _rollingWindowBuckets[asset][windowStart];
             }
             delete rollingWindowDurationPerAsset[asset];
-            if (rollingWindowTriggeredAsset == asset) {
-                rollingWindowTriggeredAsset = address(0);
-                rollingWindowTriggered = false;
-            }
+            delete rollingWindowTriggered[asset];
         }
         emit AssetAllowed(asset, allowed);
     }

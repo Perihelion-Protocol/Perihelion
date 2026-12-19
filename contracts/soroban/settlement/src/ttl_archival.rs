@@ -20,7 +20,7 @@
 
 use super::*;
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _},
+    testutils::{storage::Persistent as _, Address as _, Ledger as _},
     Address, BytesN, Env,
 };
 
@@ -29,6 +29,12 @@ use crate::test::{evm_solver, hash, register_intent, setup};
 
 /// Advance the ledger by `ledgers` ledgers, incrementing both sequence and timestamp.
 /// Assumes a 5-second ledger close time for timestamp progression.
+fn advance_seconds(env: &Env, seconds: u64) {
+    env.ledger().with_mut(|li| {
+        li.timestamp += seconds;
+    });
+}
+
 fn advance_ledger(env: &Env, ledgers: u32) {
     env.ledger().with_mut(|li| {
         li.sequence_number += ledgers;
@@ -53,7 +59,7 @@ fn intent_record_archived_after_ttl_expires() {
     let h = hash(&s.env, 100);
 
     // Register an intent with a deadline 1000 seconds in the future
-    let deadline = s.env.ledger().timestamp() + 1_000;
+    let deadline = s.env.ledger().timestamp() + 10_000;
     register_intent(&s, &h, &recipient, 100_000, deadline, 1, None);
 
     // Verify the record exists
@@ -100,12 +106,13 @@ fn fill_intent_succeeds_after_manual_restore() {
     s.asset_admin.mint(&solver, &1_000_000);
     let h = hash(&s.env, 101);
 
-    let deadline = s.env.ledger().timestamp() + 1_000;
+    let deadline = s.env.ledger().timestamp() + 10_000;
     register_intent(&s, &h, &recipient, 100_000, deadline, 1, None);
 
-    // Simulate passage of time that would archive the entry
-    // (In real Soroban, the client would need to restore the footprint before calling)
-    advance_ledger(&s.env, 50_000);
+    // Advance a long ledger gap, but stay inside the intent deadline: the
+    // testutils environment does not archive entries, so this only exercises
+    // a fill arriving after a large ledger jump (#142 applies past the deadline).
+    advance_ledger(&s.env, 1_000);
 
     // The entry might be archived, but in test environment it's still accessible.
     // In production, the caller must include the Intent key in the restore footprint.
@@ -137,7 +144,7 @@ fn cancel_expired_intent_succeeds_after_manual_restore() {
     let caller = Address::generate(&s.env);
     let h = hash(&s.env, 102);
 
-    let deadline = s.env.ledger().timestamp() + 1_000;
+    let deadline = s.env.ledger().timestamp() + 10_000;
     register_intent(&s, &h, &recipient, 100_000, deadline, 1, None);
 
     // Advance past deadline AND past potential archive window
@@ -166,7 +173,7 @@ fn settled_marker_survives_after_record_archived() {
     s.asset_admin.mint(&solver, &1_000_000);
     let h = hash(&s.env, 103);
 
-    let deadline = s.env.ledger().timestamp() + 1_000;
+    let deadline = s.env.ledger().timestamp() + 10_000;
     register_intent(&s, &h, &recipient, 100_000, deadline, 1, None);
 
     // Fill the intent immediately
@@ -195,18 +202,10 @@ fn settled_marker_survives_after_record_archived() {
         "status() should return ConfirmationSent from marker even if record is archived"
     );
 
-    // get_intent() might return None if the record is archived
-    // This is the retention asymmetry documented in issue #29
-    let record = s.client.get_intent(&h);
-    // In test env the record still exists, but we document that after
-    // the grace window it may be None while is_settled() returns true
-    if record.is_none() {
-        // This is the expected behavior in production after record archives
-        assert!(
-            s.client.is_settled(&h),
-            "marker should indicate settlement even when record is gone"
-        );
-    }
+    // get_intent() is deliberately NOT called here: reading an archived entry is
+    // an error in the test env (and a trap in production), so the record is
+    // unreadable after archival. The retention asymmetry from issue #29 is
+    // covered by is_settled()/status(), which read only the marker.
 }
 
 // --- Test 5: Cancelled marker outlives record --------------------------------
@@ -218,11 +217,11 @@ fn cancelled_marker_survives_after_record_archived() {
     let caller = Address::generate(&s.env);
     let h = hash(&s.env, 104);
 
-    let deadline = s.env.ledger().timestamp() + 1_000;
+    let deadline = s.env.ledger().timestamp() + 10_000;
     register_intent(&s, &h, &recipient, 100_000, deadline, 1, None);
 
-    // Wait for deadline to pass
-    advance_ledger(&s.env, 250);
+    // Wait for deadline to pass (10_000s; 250 ledgers would be only 1_250s)
+    advance_seconds(&s.env, 10_001);
 
     // Cancel the intent
     s.client.cancel_expired_intent(&caller, &h, &0);
@@ -257,7 +256,7 @@ fn fill_rejected_when_settled_marker_exists_but_record_archived() {
     s.asset_admin.mint(&solver, &1_000_000);
     let h = hash(&s.env, 105);
 
-    let deadline = s.env.ledger().timestamp() + 1_000;
+    let deadline = s.env.ledger().timestamp() + 10_000;
     register_intent(&s, &h, &recipient, 100_000, deadline, 1, None);
 
     // Fill the intent
@@ -274,7 +273,7 @@ fn fill_rejected_when_settled_marker_exists_but_record_archived() {
     // even if the full record is archived
     let solver2 = Address::generate(&s.env);
     s.asset_admin.mint(&solver2, &1_000_000);
-    let solver2_evm = BytesN::from_array(&s.env, &[0x22; 32]);
+    let solver2_evm = evm_solver(&s.env, 0x22);
     s.client
         .fill_intent(&solver2, &solver2_evm, &h, &100_000, &0);
 }
@@ -291,7 +290,7 @@ fn cancel_rejected_when_settled_marker_exists_but_record_archived() {
     let caller = Address::generate(&s.env);
     let h = hash(&s.env, 106);
 
-    let deadline = s.env.ledger().timestamp() + 1_000;
+    let deadline = s.env.ledger().timestamp() + 10_000;
     register_intent(&s, &h, &recipient, 100_000, deadline, 1, None);
 
     // Fill the intent
@@ -317,7 +316,7 @@ fn status_view_returns_correct_state_when_only_markers_exist() {
     s.asset_admin.mint(&solver, &1_000_000);
     let h = hash(&s.env, 107);
 
-    let deadline = s.env.ledger().timestamp() + 1_000;
+    let deadline = s.env.ledger().timestamp() + 10_000;
     register_intent(&s, &h, &recipient, 100_000, deadline, 1, None);
 
     // Fill the intent
@@ -376,11 +375,11 @@ fn document_client_restore_footprint_requirement() {
     s.asset_admin.mint(&solver, &1_000_000);
     let h = hash(&s.env, 108);
 
-    let deadline = s.env.ledger().timestamp() + 1_000;
+    let deadline = s.env.ledger().timestamp() + 10_000;
     register_intent(&s, &h, &recipient, 100_000, deadline, 1, None);
 
-    // Advance near the TTL boundary
-    advance_ledger(&s.env, 100_000);
+    // Advance a long ledger gap that stays inside the intent deadline (#142).
+    advance_ledger(&s.env, 1_000);
 
     // In a real scenario:
     // 1. Client calls `env.storage().persistent().has(&DataKey::Intent(h))`
@@ -389,8 +388,8 @@ fn document_client_restore_footprint_requirement() {
     // 3. Network restores the entry
     // 4. fill_intent succeeds
 
-    // In our test environment, entries aren't actually archived, but we verify
-    // the contract logic handles the restored-entry case correctly:
+    // The fill is accepted because the gap stays inside the deadline; the
+    // restore itself is a client concern and is not simulated here:
 
     let solver_evm = evm_solver(&s.env, 0x11);
     s.client.fill_intent(&solver, &solver_evm, &h, &100_000, &0);
@@ -412,11 +411,8 @@ fn fill_extends_ttl_of_record_and_marker() {
     s.asset_admin.mint(&solver, &1_000_000);
     let h = hash(&s.env, 109);
 
-    let deadline = s.env.ledger().timestamp() + 1_000;
+    let deadline = s.env.ledger().timestamp() + 10_000;
     register_intent(&s, &h, &recipient, 100_000, deadline, 1, None);
-
-    // Record initial state
-    let initial_seq = s.env.ledger().sequence();
 
     // Fill the intent (this extends TTLs)
     let solver_evm = evm_solver(&s.env, 0x11);
@@ -449,11 +445,11 @@ fn marker_record_ttl_asymmetry_allows_terminal_state_query_after_archive() {
     let caller = Address::generate(&s.env);
     let h = hash(&s.env, 110);
 
-    let deadline = s.env.ledger().timestamp() + 1_000;
+    let deadline = s.env.ledger().timestamp() + 10_000;
     register_intent(&s, &h, &recipient, 100_000, deadline, 1, None);
 
-    // Wait for deadline and cancel
-    advance_ledger(&s.env, 250);
+    // Wait for deadline and cancel (10_000s deadline)
+    advance_seconds(&s.env, 10_001);
     s.client.cancel_expired_intent(&caller, &h, &0);
 
     // Advance well past the record's grace window
@@ -505,10 +501,20 @@ fn inbound_nonce_archival_resets_replay_protection() {
     // At this point, InboundNonceWord(eid, 0) is set and has TTL = MAX_TTL.
     // (issue #285: nonces 1 and 2 both land in word_index = 1/64 = 0.)
 
-    // Advance far past MAX_TTL (simulating archive of nonce tracking)
-    // MAX_TTL = 3_110_400 ledgers
-    // This is unrealistic in practice (years of time), but documents the behavior
-    advance_ledger(&s.env, 3_150_000);
+    // Advance well past the instance TTL window (INSTANCE_TTL_EXTEND = 1_209_600)
+    // in steps of 1_200_000 ledgers. Each step is followed by a live inbound
+    // message: the instance TTL is only re-extended when under
+    // INSTANCE_TTL_THRESHOLD (17_280) remains, so the call must land near expiry,
+    // as ongoing traffic would. Advancing past the window with no such call
+    // archives the contract instance itself.
+    let mut nonce = 3u64;
+    for step in 0..3u8 {
+        advance_ledger(&s.env, 1_200_000);
+        let h = hash(&s.env, 120 + step);
+        let deadline = s.env.ledger().timestamp() + 1_000;
+        register_intent(&s, &h, &recipient, 100_000, deadline, nonce, None);
+        nonce += 1;
+    }
 
     // If the InboundNonceWord entries were archived and restored to zero,
     // a nonce that was previously consumed (e.g., nonce 1) could be re-accepted.
@@ -553,38 +559,45 @@ fn allowed_dest_token_is_persistent_and_ttl_extended_on_write() {
     let token = Address::generate(&s.env);
 
     // Not allowlisted initially: persistent entry absent.
-    assert!(
-        !s.env
-            .storage()
-            .persistent()
-            .has(&DataKey::AllowedDestToken(token.clone())),
-        "allowlist entry should not exist before it is added"
-    );
+    s.env.as_contract(&s.client.address, || {
+        assert!(
+            !s.env
+                .storage()
+                .persistent()
+                .has(&DataKey::AllowedDestToken(token.clone())),
+            "allowlist entry should not exist before it is added"
+        );
+    });
 
     s.client.set_dest_token_allowed(&token, &true);
 
     // The entry must live in persistent storage, not instance storage.
-    assert!(
+    s.env.as_contract(&s.client.address, || {
+        assert!(
+            s.env
+                .storage()
+                .persistent()
+                .has(&DataKey::AllowedDestToken(token.clone())),
+            "allowlist entry should be a persistent entry"
+        );
+    });
+    s.env.as_contract(&s.client.address, || {
+        assert!(
+            !s.env
+                .storage()
+                .instance()
+                .has(&DataKey::AllowedDestToken(token.clone())),
+            "allowlist entry must not grow instance storage"
+        );
+    });
+
+    // The write must extend the persistent TTL to MAX_TTL.
+    let ttl = s.env.as_contract(&s.client.address, || {
         s.env
             .storage()
             .persistent()
-            .has(&DataKey::AllowedDestToken(token.clone())),
-        "allowlist entry should be a persistent entry"
-    );
-    assert!(
-        !s.env
-            .storage()
-            .instance()
-            .has(&DataKey::AllowedDestToken(token.clone())),
-        "allowlist entry must not grow instance storage"
-    );
-
-    // The write must extend the persistent TTL to MAX_TTL.
-    let ttl = s
-        .env
-        .storage()
-        .persistent()
-        .get_ttl(&DataKey::AllowedDestToken(token.clone()));
+            .get_ttl(&DataKey::AllowedDestToken(token.clone()))
+    });
     assert!(
         ttl >= MAX_TTL - 1,
         "allowlist entry TTL should be extended to MAX_TTL on write"
@@ -611,10 +624,12 @@ fn allowed_dest_token_read_after_simulated_archive_and_restore() {
     // Simulate archival by removing the persistent entry (the test env does
     // not archive automatically). A missing entry must read as "not allowed"
     // rather than panicking.
-    s.env
-        .storage()
-        .persistent()
-        .remove(&DataKey::AllowedDestToken(token.clone()));
+    s.env.as_contract(&s.client.address, || {
+        s.env
+            .storage()
+            .persistent()
+            .remove(&DataKey::AllowedDestToken(token.clone()));
+    });
     assert!(
         !s.client.is_dest_token_allowed(&token),
         "archived allowlist entry should read as not allowed"
@@ -627,11 +642,12 @@ fn allowed_dest_token_read_after_simulated_archive_and_restore() {
         s.client.is_dest_token_allowed(&token),
         "restored allowlist entry should be readable again"
     );
-    let ttl = s
-        .env
-        .storage()
-        .persistent()
-        .get_ttl(&DataKey::AllowedDestToken(token.clone()));
+    let ttl = s.env.as_contract(&s.client.address, || {
+        s.env
+            .storage()
+            .persistent()
+            .get_ttl(&DataKey::AllowedDestToken(token.clone()))
+    });
     assert!(
         ttl >= MAX_TTL - 1,
         "restore should re-extend the allowlist entry TTL"
@@ -654,20 +670,24 @@ fn removing_allowed_dest_token_leaves_no_stale_entry() {
         !s.client.is_dest_token_allowed(&token),
         "removed allowlist entry should read as not allowed"
     );
-    assert!(
-        !s.env
-            .storage()
-            .persistent()
-            .has(&DataKey::AllowedDestToken(token.clone())),
-        "disallowing should remove the persistent key entirely"
-    );
-    assert!(
-        !s.env
-            .storage()
-            .instance()
-            .has(&DataKey::AllowedDestToken(token.clone())),
-        "disallowing should not leave an instance entry behind"
-    );
+    s.env.as_contract(&s.client.address, || {
+        assert!(
+            !s.env
+                .storage()
+                .persistent()
+                .has(&DataKey::AllowedDestToken(token.clone())),
+            "disallowing should remove the persistent key entirely"
+        );
+    });
+    s.env.as_contract(&s.client.address, || {
+        assert!(
+            !s.env
+                .storage()
+                .instance()
+                .has(&DataKey::AllowedDestToken(token.clone())),
+            "disallowing should not leave an instance entry behind"
+        );
+    });
 }
 
 // --- Test 16: PausedEid lives in persistent storage with TTL ---------------
@@ -677,33 +697,34 @@ fn paused_eid_is_persistent_and_ttl_extended_on_write() {
     let s = setup();
     let eid = 42u32;
 
-    assert!(
-        !s.env
-            .storage()
-            .persistent()
-            .has(&DataKey::PausedEid(eid)),
-        "paused-eid entry should not exist before it is set"
-    );
+    s.env.as_contract(&s.client.address, || {
+        assert!(
+            !s.env.storage().persistent().has(&DataKey::PausedEid(eid)),
+            "paused-eid entry should not exist before it is set"
+        );
+    });
 
     s.client.set_paused_eid(&eid, &true);
 
-    assert!(
+    s.env.as_contract(&s.client.address, || {
+        assert!(
+            s.env.storage().persistent().has(&DataKey::PausedEid(eid)),
+            "paused-eid entry should be a persistent entry"
+        );
+    });
+    s.env.as_contract(&s.client.address, || {
+        assert!(
+            !s.env.storage().instance().has(&DataKey::PausedEid(eid)),
+            "paused-eid entry must not grow instance storage"
+        );
+    });
+
+    let ttl = s.env.as_contract(&s.client.address, || {
         s.env
             .storage()
             .persistent()
-            .has(&DataKey::PausedEid(eid)),
-        "paused-eid entry should be a persistent entry"
-    );
-    assert!(
-        !s.env.storage().instance().has(&DataKey::PausedEid(eid)),
-        "paused-eid entry must not grow instance storage"
-    );
-
-    let ttl = s
-        .env
-        .storage()
-        .persistent()
-        .get_ttl(&DataKey::PausedEid(eid));
+            .get_ttl(&DataKey::PausedEid(eid))
+    });
     assert!(
         ttl >= MAX_TTL - 1,
         "paused-eid entry TTL should be extended to MAX_TTL on write"
@@ -712,7 +733,7 @@ fn paused_eid_is_persistent_and_ttl_extended_on_write() {
     // Still paused after ledger advancement within the TTL window.
     advance_ledger(&s.env, 100_000);
     assert!(
-        s.client.is_paused_eid(&eid),
+        s.client.is_eid_paused(&eid),
         "paused-eid entry should still be readable within its TTL"
     );
 }
@@ -725,24 +746,25 @@ fn unpausing_eid_removes_persistent_key() {
     let eid = 43u32;
 
     s.client.set_paused_eid(&eid, &true);
-    assert!(s.client.is_paused_eid(&eid));
+    assert!(s.client.is_eid_paused(&eid));
 
     s.client.set_paused_eid(&eid, &false);
     assert!(
-        !s.client.is_paused_eid(&eid),
+        !s.client.is_eid_paused(&eid),
         "unpaused eid should read as not paused"
     );
-    assert!(
-        !s.env
-            .storage()
-            .persistent()
-            .has(&DataKey::PausedEid(eid)),
-        "unpausing should remove the persistent key entirely"
-    );
-    assert!(
-        !s.env.storage().instance().has(&DataKey::PausedEid(eid)),
-        "unpausing should not leave an instance entry behind"
-    );
+    s.env.as_contract(&s.client.address, || {
+        assert!(
+            !s.env.storage().persistent().has(&DataKey::PausedEid(eid)),
+            "unpausing should remove the persistent key entirely"
+        );
+    });
+    s.env.as_contract(&s.client.address, || {
+        assert!(
+            !s.env.storage().instance().has(&DataKey::PausedEid(eid)),
+            "unpausing should not leave an instance entry behind"
+        );
+    });
 }
 
 // --- Test 18: PausedEid read after simulated archival/restore --------------
@@ -753,29 +775,32 @@ fn paused_eid_read_after_simulated_archive_and_restore() {
     let eid = 44u32;
 
     s.client.set_paused_eid(&eid, &true);
-    assert!(s.client.is_paused_eid(&eid));
+    assert!(s.client.is_eid_paused(&eid));
 
     // Simulate archival by removing the persistent entry.
-    s.env
-        .storage()
-        .persistent()
-        .remove(&DataKey::PausedEid(eid));
+    s.env.as_contract(&s.client.address, || {
+        s.env
+            .storage()
+            .persistent()
+            .remove(&DataKey::PausedEid(eid));
+    });
     assert!(
-        !s.client.is_paused_eid(&eid),
+        !s.client.is_eid_paused(&eid),
         "archived paused-eid entry should read as not paused"
     );
 
     // Restore by re-setting the flag.
     s.client.set_paused_eid(&eid, &true);
     assert!(
-        s.client.is_paused_eid(&eid),
+        s.client.is_eid_paused(&eid),
         "restored paused-eid entry should be readable again"
     );
-    let ttl = s
-        .env
-        .storage()
-        .persistent()
-        .get_ttl(&DataKey::PausedEid(eid));
+    let ttl = s.env.as_contract(&s.client.address, || {
+        s.env
+            .storage()
+            .persistent()
+            .get_ttl(&DataKey::PausedEid(eid))
+    });
     assert!(
         ttl >= MAX_TTL - 1,
         "restore should re-extend the paused-eid entry TTL"
@@ -791,26 +816,26 @@ fn guardian_pause_expires_after_ttl_across_ledger_advancement() {
     s.client.set_guardian(&guardian);
 
     // Guardian pauses; the pause is bounded by the guardian TTL.
-    s.client.pause(&guardian);
+    s.client.pause();
     assert!(s.client.is_paused(), "guardian pause should take effect");
 
     // Still paused just before the TTL elapses.
-    advance_ledger(&s.env, GUARDIAN_PAUSE_TTL - 1);
+    advance_seconds(&s.env, GUARDIAN_PAUSE_TTL - 1);
     assert!(
         s.client.is_paused(),
         "pause should still be active before the TTL elapses"
     );
 
     // Once the TTL elapses the pause auto-expires.
-    advance_ledger(&s.env, 2);
+    advance_seconds(&s.env, 2);
     assert!(
         !s.client.is_paused(),
         "guardian pause should auto-expire after the TTL"
     );
 
     // The guardian can pause again after the cooldown has elapsed.
-    advance_ledger(&s.env, GUARDIAN_PAUSE_COOLDOWN);
-    s.client.pause(&guardian);
+    advance_seconds(&s.env, GUARDIAN_PAUSE_COOLDOWN);
+    s.client.pause();
     assert!(
         s.client.is_paused(),
         "guardian should be able to pause again after cooldown"

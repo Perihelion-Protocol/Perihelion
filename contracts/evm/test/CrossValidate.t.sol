@@ -75,18 +75,22 @@ contract CrossValidateTest is Test {
     /// tests). Accepting this configuration would silently disable the cap
     /// while emitting an event that suggests it was set.
     function testCrossValidate_RollingWindowCapZeroDuration() public {
+        vm.warp(1 days);
+        // The cap is configured per allowlisted asset; any contract address works.
+        address asset = address(new CrossValidateNoopEndpoint());
+        harness.setAssetAllowed(asset, true);
+
         // EVM: cap > 0 with duration == 0 must revert with InvalidDuration.
-        vm.prank(address(this));
         vm.expectRevert(PerihelionEscrow.InvalidDuration.selector);
-        harness.setRollingWindowCap(1, 0);
+        harness.setRollingWindowCapForAsset(asset, 0, 1);
 
         // A nonzero duration with a nonzero cap is accepted (sanity check that
         // the revert above is caused by the duration, not the cap).
-        harness.setRollingWindowCap(1, 1);
+        harness.setRollingWindowCapForAsset(asset, 3600, 1);
 
         // cap == 0 with duration == 0 disables the cap and is allowed on both
         // chains, so it must not revert.
-        harness.setRollingWindowCap(0, 0);
+        harness.setRollingWindowCapForAsset(asset, 0, 0);
     }
 
     /// @dev General corpus validation: read all .hex files in the generated

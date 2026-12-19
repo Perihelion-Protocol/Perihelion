@@ -534,6 +534,7 @@ export const SETTLEMENT_ERROR_CODES = Object.freeze({
   155: "AdminUnchanged",
   156: "GuardianCooldownActive",
   157: "GuardianPauseNotExpired",
+  158: "NotPendingAdminTransfer",
   160: "MalformedPayload",
   161: "UnknownMessageType",
   162: "StaleNonce",
@@ -544,6 +545,7 @@ export const SETTLEMENT_ERROR_CODES = Object.freeze({
   167: "InvalidDestAsset",
   168: "BatchTooLarge",
   169: "DestAssetSacNotDeployed",
+  170: "InvalidDuration",
   500: "ArithmeticError",
 } as const);
 
