@@ -119,7 +119,9 @@ export class PerihelionSettlementClient {
   /** Read `account`'s balance of token `token` (a token contract). Returns 0n if the account holds none. */
   async tokenBalance(token: StellarAddress, account: StellarAddress): Promise<bigint> {
     const tx = this.txBuilder(new Account(SIMULATION_SOURCE, "0"))
-      .addOperation(new Contract(token).call("balance", nativeToScVal(account, { type: "address" })))
+      .addOperation(
+        new Contract(token).call("balance", nativeToScVal(account, { type: "address" })),
+      )
       .build();
     const sim = await this.server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) {

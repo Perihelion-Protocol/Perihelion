@@ -43,7 +43,11 @@ export class Solver {
 
     const balance = await this.client.tokenBalance(intent.destToken, this.signer.publicKey());
     if (balance < destAmount) {
-      return { kind: "skipped", id, reason: `insufficient ${intent.destToken} balance (${balance} < ${destAmount})` };
+      return {
+        kind: "skipped",
+        id,
+        reason: `insufficient ${intent.destToken} balance (${balance} < ${destAmount})`,
+      };
     }
 
     const tx = await this.client.buildFill(this.signer.publicKey(), id, destAmount.toString());

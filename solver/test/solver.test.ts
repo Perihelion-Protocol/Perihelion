@@ -40,7 +40,11 @@ function intent(overrides: Partial<Intent> = {}): Intent {
 }
 
 /** Client stub that serves one intent and accepts a fill built by the real builder. */
-function stubClient(found: Intent | undefined, submitted: Transaction[] = [], balance = 1_000_000n) {
+function stubClient(
+  found: Intent | undefined,
+  submitted: Transaction[] = [],
+  balance = 1_000_000n,
+) {
   const server = {
     getAccount: async (a: string) => new Account(a, "1"),
     prepareTransaction: async (tx: Transaction) => tx,
