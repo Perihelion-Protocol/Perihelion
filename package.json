@@ -2,33 +2,26 @@
   "name": "perihelion",
   "version": "0.1.0",
   "private": true,
-  "description": "Intent-based cross-chain bridge protocol connecting Stellar to EVM networks",
+  "description": "Stellar-native intent settlement: lock, fill and cancel intents on Soroban",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/Perihelion-Protocol/Perihelion.git"
   },
   "workspaces": [
-    "node-common",
     "sdk",
-    "relayer",
-    "solver",
-    "mempool",
-    "test"
+    "solver"
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "test:ci": "node --test scripts/ci-tests/*.test.mjs",
     "verify": "npm run build && npm test",
     "test:coverage": "npm run test:coverage --workspaces --if-present",
     "lint": "eslint .",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "clean": "npm run clean --workspaces --if-present",
-    "fmt": "prettier --write \"{node-common,sdk,relayer,solver,mempool,test}/{src,test}/**/*.ts\" eslint.config.mjs",
-    "fmt:check": "prettier --check \"{node-common,sdk,relayer,solver,mempool,test}/{src,test}/**/*.ts\" eslint.config.mjs",
-    "constants:gen": "node scripts/gen-protocol-constants.mjs",
-    "constants:check": "node scripts/gen-protocol-constants.mjs --check",
+    "fmt": "prettier --write \"{sdk,solver}/{src,test}/**/*.ts\" eslint.config.mjs",
+    "fmt:check": "prettier --check \"{sdk,solver}/{src,test}/**/*.ts\" eslint.config.mjs",
     "prepare": "lefthook install"
   },
   "engines": {

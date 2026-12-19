@@ -3,7 +3,7 @@
 # the build log. A job that silently floats to a newer compiler produces results
 # that differ from the gating jobs for no code reason.
 #
-# Usage: scripts/check-toolchain.sh rust|foundry|all
+# Usage: scripts/check-toolchain.sh rust
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -41,44 +41,7 @@ check_rust() {
   echo "✔ workspace rust-version matches rust-toolchain.toml"
 }
 
-check_foundry() {
-  echo "forge: $(forge --version | head -1)"
-
-  # FOUNDRY_VERSION is set at workflow level; locally it is usually unset, in
-  # which case the version is recorded but not enforced.
-  if [ -z "${FOUNDRY_VERSION:-}" ]; then
-    echo "⏭ FOUNDRY_VERSION unset — recording version only"
-    return 0
-  fi
-
-  echo "pinned (FOUNDRY_VERSION): $FOUNDRY_VERSION"
-
-  # Normalise the pin to a bare semantic version: drop a leading "v" and any
-  # "nightly-" prefix. A moving channel such as "stable" cannot be verified, so
-  # it is rejected rather than silently accepted.
-  local pinned="${FOUNDRY_VERSION#nightly-}"
-  pinned="${pinned#v}"
-  if ! [[ "$pinned" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "error: FOUNDRY_VERSION '$FOUNDRY_VERSION' is not an exact release version" >&2
-    exit 1
-  fi
-
-  # forge --version prints e.g. "forge 1.2.3 (abcdefg 2024-01-01T00:00:00Z)".
-  local actual
-  actual="$(forge --version | head -1 | awk '{print $2}')"
-  actual="${actual#v}"
-  echo "actual (forge --version): $actual"
-
-  if [ "$actual" != "$pinned" ]; then
-    echo "error: forge $actual is not the pinned version $pinned" >&2
-    exit 1
-  fi
-  echo "✔ forge matches FOUNDRY_VERSION"
-}
-
-case "${1:-all}" in
+case "${1:-rust}" in
   rust) check_rust ;;
-  foundry) check_foundry ;;
-  all) check_rust; check_foundry ;;
-  *) echo "usage: $0 rust|foundry|all" >&2; exit 2 ;;
+  *) echo "usage: $0 rust" >&2; exit 2 ;;
 esac

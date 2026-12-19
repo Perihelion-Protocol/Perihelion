@@ -8,4 +8,3 @@
 
 # Generated / vendored files collapse in diffs and exclude from language stats.
 package-lock.json linguist-generated=true
-docs/** linguist-documentation=true

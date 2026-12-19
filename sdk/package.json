@@ -1,7 +1,7 @@
 {
   "name": "@perihelion/sdk",
   "version": "0.1.0",
-  "description": "TypeScript SDK for the Perihelion intent-based cross-chain bridge",
+  "description": "TypeScript SDK for Perihelion: lock, fill and cancel Stellar-native intents",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -37,8 +37,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "^13.0.0",
-    "viem": "^2.55.8"
+    "@stellar/stellar-sdk": "^13.0.0"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",

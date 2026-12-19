@@ -21,38 +21,21 @@ The protocol has not yet reached a stable release. Until `v1.0.0`, only the
 **High Priority (Loss of Funds / Fund Flow / Protocol Integrity):**
 
 - **Soroban Settlement Contract** (`contracts/soroban/`)
-  - Intent lifecycle management (`fill_intent`, `cancel_expired_intent`)
-  - Amount validation and asset delivery
-  - Cross-chain message handling and sequencing
-  - All versions on `main`
-
-- **EVM Escrow Contract** (`contracts/evm/`)
-  - Lock/release/refund fund movement
-  - Intent verification and signature validation
-  - LayerZero message reception and processing
+  - Fund movement: `lock`, `fill` and `cancel`
+  - Authorisation of each entrypoint and the pause and allowlist controls
+  - Deadline and amount validation
   - All versions on `main`
 
 - **SDK** (`sdk/`)
-  - Intent hashing and EIP-712 serialization (cryptographic core)
-  - Intent signing and validation
-  - Message deserialization affecting settlement
-  - All versions on `main`
+  - Address and amount validation that gates transaction construction
+  - Transaction building and result parsing
 
-- **Solver & Relayer** (`solver/`, `relayer/`)
-  - Transaction construction and ordering bugs affecting fund safety
-  - Intent lifecycle state machine bugs
-  - Cross-chain message delivery failures
-  - All versions on `main`
-
-- **Integration points:**
-  - LayerZero V2 message flow and composability
-  - Bridge state consistency across chains
-  - Event emission and monitoring signals
+- **Solver** (`solver/`)
+  - Fill decisions and transaction construction that could cost funds
+  - Event handling that could cause a fill against the wrong intent
 
 **Out of Scope (report, but lower priority):**
 
-- Issues requiring a compromised LayerZero DVN set (a documented Phase-1/2 trust
-  assumption — see the [threat matrix](./docs/TECHNICAL-ARCHITECTURE.md#6-security-model--threat-matrix))
 - Denial-of-service that only delays settlement without risking funds
 - Findings in third-party dependencies without a Perihelion-specific exploit path
 - Gas optimization opportunities (unless they introduce safety regressions)
@@ -78,7 +61,7 @@ Instead, report privately via one of:
 When reporting, please include:
 
 1. A description of the vulnerability and the component affected
-   (`contracts/soroban`, `contracts/evm`, `sdk`, `solver`, or `relayer`).
+   (`contracts/soroban`, `sdk`, or `solver`).
 2. Steps to reproduce, ideally with a failing test or proof-of-concept.
 3. The potential impact and severity assessment (if known).
 4. A suggested mitigation (if available).
@@ -132,8 +115,8 @@ in good faith to minimize harm.
 
 ## Code review for security-sensitive paths
 
-Changes to fund-moving code, wire codecs, EIP-712 hashing, replay guards, the
-SDK's intent hashing and validation, and CI workflows require approval from
+Changes to fund-moving code, authorisation checks, the SDK's validation and
+transaction building, and CI workflows require approval from
 `@Perihelion-Protocol/maintainers`. `.github/CODEOWNERS` assigns that team as the
 owner of every path in the repository, and it is enforced by branch protection
 only when **Require review from Code Owners** is enabled for `main`. No separate
@@ -143,16 +126,9 @@ sensitive paths and the rationale for each.
 
 ## Key Management & Operational Security
 
-Perihelion's production deployment requires careful management of privileged keys
-(governance multisig, guardian, relayer, solver) and operational procedures
-(incident response, key rotation, monitoring).
-
-See [docs/key-management.md](./docs/key-management.md) for the comprehensive
-key-management and rotation policy, including:
-- Generation, storage, and access control for each key role
-- Operational use procedures and monitoring
-- Planned and emergency rotation playbooks
-- Compromise-response procedures and time budgets
-- Incident response and rotation drills
+Perihelion's deployment requires careful management of privileged keys
+(admin, solver) and operational procedures (incident response, key rotation,
+monitoring). The contract admin can pause the settlement contract and change its
+token allowlist. The admin key should be held by a multisig.
 
 Thank you for helping keep Perihelion and its users safe.

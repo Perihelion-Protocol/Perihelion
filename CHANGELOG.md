@@ -5,12 +5,35 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Every package in this monorepo (`@perihelion/sdk`, `@perihelion/relayer`,
-`@perihelion/solver`, `@perihelion/mempool`, the Soroban settlement contract)
-moves together and is tracked in this one file until they reach 1.0 and can be
-versioned independently.
+Every package in this monorepo (`@perihelion/sdk`, `@perihelion/solver`, the
+Soroban settlement contract) moves together and is tracked in this one file until
+they reach 1.0 and can be versioned independently.
 
 ## [Unreleased]
+
+### Removed (breaking)
+
+- **Stellar-only.** All Ethereum and EVM code is removed: the Solidity escrow and
+  timelock contracts, the Foundry project, the EIP-712 intent signing, the
+  ERC-1271 and ERC-6492 verification, and the `viem` dependency.
+- **LayerZero** is removed from the settlement contract, along with the peer,
+  endpoint and enforced-options configuration and the `lz_receive` entrypoints.
+- **Packages removed:** `@perihelion/relayer`, `@perihelion/mempool` and
+  `@perihelion/node-common`.
+- **Docs and tooling:** the `docs/` tree, Docker files, the differential-fuzz and
+  mutation-testing workflows, and the EVM CI workflow.
+
+### Changed (breaking)
+
+- **Settlement contract** is replaced by a Stellar-native `lock`, `fill` and
+  `cancel` design. A user locks a token and names the minimum they want back;
+  a solver fills in one atomic transaction. Users authorise `lock` with their
+  Stellar account. See the README for the interface.
+- **SDK** is rewritten around the new contract: `PerihelionSettlementClient`
+  builds, simulates and submits lock, fill and cancel transactions, and reads
+  intents. Intents use Stellar addresses and amounts.
+- **Solver** is a reference loop that polls `lock` events and fills intents with
+  the default minimum-amount policy.
 
 ### Changed
 

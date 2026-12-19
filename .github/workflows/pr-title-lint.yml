@@ -38,18 +38,11 @@ jobs:
           # scopes Dependabot uses (see commit-message in .github/dependabot.yml);
           # without them every automated dependency PR fails this check.
           scopes: |
-            evm
             soroban
             sdk
-            relayer
             solver
-            mempool
-            test
-            shared
             scripts
-            docs
             ci
-            docker
             deps
             deps-dev
           requireScope: false

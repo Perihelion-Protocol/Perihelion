@@ -1,7 +1,7 @@
 {
   "name": "@perihelion/solver",
   "version": "0.1.0",
-  "description": "Reference Perihelion solver node — monitors the intent mempool and fills orders",
+  "description": "Reference Perihelion solver: watches settlement locks and fills them on Stellar",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -37,10 +37,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@perihelion/node-common": "*",
     "@perihelion/sdk": "*",
-    "@stellar/stellar-sdk": "^13.0.0",
-    "viem": "^2.55.8"
+    "@stellar/stellar-sdk": "^13.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

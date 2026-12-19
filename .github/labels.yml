@@ -11,9 +11,6 @@
 - name: ci
   color: "ededed"
   description: CI / GitHub Actions workflows
-- name: docker
-  color: "0db7ed"
-  description: Dockerfile, docker-compose and container images
 - name: no-changelog
   color: "cfd3d7"
   description: Exempts a feat/fix PR from the CHANGELOG.md check
@@ -23,12 +20,6 @@
 - name: security
   color: "b60205"
   description: Security-relevant issue or change
-- name: wire-format
-  color: "5319e7"
-  description: Cross-chain message encoding
-- name: differential-fuzz
-  color: "fbca04"
-  description: Reported by the differential fuzzing workflow
 - name: verified-fixed
   color: "0e8a16"
   description: Fix verified by a maintainer — regression test passes and the issue is correctly closed

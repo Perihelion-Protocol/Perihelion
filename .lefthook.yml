@@ -30,21 +30,10 @@ pre-commit:
         - merge
         - rebase
 
-    # ── Solidity / EVM ──────────────────────────────────────────
-    forge-fmt:
-      run: |
-        STAGED=$(git diff --cached --name-only --diff-filter=ACMR -- 'contracts/evm/**/*.sol')
-        [ -z "$STAGED" ] && exit 0
-        forge fmt --root contracts/evm $STAGED
-        git add $STAGED
-      skip:
-        - merge
-        - rebase
-
     # ── TypeScript ──────────────────────────────────────────────
     ts-typecheck:
       run: |
-        for dir in sdk relayer solver mempool test; do
+        for dir in sdk solver; do
           STAGED=$(git diff --cached --name-only --diff-filter=ACMR -- "$dir/src/**/*.ts")
           [ -z "$STAGED" ] && continue
           (cd "$dir" && npx tsc --noEmit) || exit 1
@@ -57,12 +46,11 @@ pre-commit:
     no-commit-artifacts:
       run: |
         STAGED=$(git diff --cached --name-only)
-        if echo "$STAGED" | grep -qE '(^|/)node_modules/|^dist/|^target/|^contracts/evm/(out|cache|broadcast)/|^crytic-export/'; then
+        if echo "$STAGED" | grep -qE '(^|/)node_modules/|^dist/|^target/'; then
           echo ""
           echo "──────────────────────────────────────────────────────────────"
           echo "  ERROR: Build artifacts detected in staged files!"
-          echo "  node_modules/, dist/, target/, out/, cache/, broadcast/,"
-          echo "  and crytic-export/ must not be committed."
+          echo "  node_modules/, dist/ and target/ must not be committed."
           echo "──────────────────────────────────────────────────────────────"
           echo ""
           exit 1
@@ -102,7 +90,7 @@ pre-commit:
           STATUS=1
         fi
         # TypeScript: console.log() debug calls in src/ (not test files)
-        for f in $(git diff --cached --name-only --diff-filter=ACMR -- 'sdk/src/**/*.ts' 'relayer/src/**/*.ts' 'solver/src/**/*.ts' 'mempool/src/**/*.ts'); do
+        for f in $(git diff --cached --name-only --diff-filter=ACMR -- 'sdk/src/**/*.ts' 'solver/src/**/*.ts'); do
           if git diff --cached -- "$f" | grep '^+' | grep -q 'console\.log('; then
             echo "  ERROR: console.log() added in $f — remove before committing"
             STATUS=1

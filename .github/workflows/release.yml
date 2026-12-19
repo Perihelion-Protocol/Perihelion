@@ -4,7 +4,7 @@
 # version and the CHANGELOG match the tag, builds the TypeScript packages, packs
 # them, and publishes a GitHub release with the tarballs and SHA256SUMS.
 #
-# Not done here (see RELEASING.md): Soroban/EVM contract artefacts and npm
+# Not done here (see RELEASING.md): Soroban contract artefacts and npm
 # publication. Both need maintainer credentials or a working contract build.
 
 name: Release
@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME#v}"
-          for pkg in package.json sdk/package.json relayer/package.json solver/package.json mempool/package.json test/package.json; do
+          for pkg in package.json sdk/package.json solver/package.json; do
             version="$(node -p "require('./${pkg}').version")"
             if [ "$version" != "$tag" ]; then
               echo "::error file=${pkg}::version ${version} does not match tag ${GITHUB_REF_NAME}"
@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-artifacts
-          for ws in sdk relayer solver mempool; do
+          for ws in sdk solver; do
             npm pack --workspace="$ws" --pack-destination release-artifacts
           done
           cd release-artifacts

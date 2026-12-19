@@ -1,78 +1,43 @@
 name: CI
 
-# Triggering matrix
-# ─────────────────────────────────────────────────────────
-# Every workflow below runs on every PR to main; path filtering
-# happens INSIDE each workflow (a `changes` job using
-# dorny/paths-filter) so the required gate job always reports a
-# conclusion. Workflow-level `on.*.paths` filters are avoided
-# because a filtered-out PR never creates a run, leaving required
-# checks stuck in "Expected — Waiting for status to be reported".
+# TypeScript build, lint and test for the Stellar-only SDK and solver.
+# Path filtering happens INSIDE the workflow (a `changes` job using
+# dorny/paths-filter) so the required gate job always reports a conclusion.
+# Workflow-level `on.*.paths` filters are avoided because a filtered-out PR
+# never creates a run, leaving required checks stuck in "Expected".
 #
-# Workflow     | Internal filter (paths)                       | Purpose
-# ─────────────|───────────────────────────────────────────────|────────────────────
-# ci.yml       | sdk/, relayer/, solver/, mempool/,            | TypeScript build,
-#              | package.json, package-lock.json, .nvmrc,       | test, and lint
-#              | tsconfig.base.json, .github/workflows/ci.yml,  |
-#              | scripts/check-spdx-headers.sh, docs/**, *.md   |
-# evm.yml      | contracts/evm/**                               | Solidity build,
-#              | .github/workflows/evm.yml                      | test, and Slither
-# soroban.yml  | contracts/soroban/**                           | Rust build, test,
-#              | .github/workflows/soroban.yml                  | and clippy
-# coverage.yml | sdk/, relayer/, solver/, mempool/,             | Per-stack coverage
-#              | contracts/soroban/**, contracts/evm/**,        | (ts/soroban/evm),
-#              | package.json, package-lock.json, .nvmrc,       | scoped per job via
-#              | tsconfig.base.json,                            | dorny/paths-filter
-#              | .github/workflows/coverage.yml                 |
-# diff-fuzz.yml| contracts/soroban/**, contracts/evm/**,       | Differential fuzz
-#              | contracts/shared/wire-vectors/**; schedule    | + cross-validation
-#              | + dispatch run unfiltered                      |
-# pr-lint.yml  | (all PRs)                                      | Conventional-
-#              |                                                | commit title check
-# ─────────────────────────────────────────────────────────
-# docs/ and root .md changes trigger the ci.yml check job so
-# branch protection sees a green gate — no heavy test suite runs.
-# The `changes` job (dorny/paths-filter) decides whether the heavy
-# `typescript` and `e2e` jobs run; `check` always reports.
+# Soroban (Rust) checks live in soroban.yml.
 
 on:
   push:
     branches: [main]
     paths:
       - "sdk/**"
-      - "relayer/**"
       - "solver/**"
-      - "mempool/**"
-      - "contracts/shared/**"
-      - "test/**"
-      - "docker/**"
       - "scripts/**"
       - "Makefile"
       - "package.json"
       - "package-lock.json"
       - ".nvmrc"
       - "tsconfig.base.json"
+      - "tsconfig.eslint.json"
+      - "eslint.config.mjs"
       - ".github/workflows/ci.yml"
-      - "docs/**"
       - "*.md"
   pull_request:
     branches: [main]
     paths:
       - "sdk/**"
-      - "relayer/**"
       - "solver/**"
-      - "mempool/**"
-      - "contracts/shared/**"
-      - "test/**"
-      - "docker/**"
       - "scripts/**"
       - "Makefile"
       - "package.json"
       - "package-lock.json"
       - ".nvmrc"
       - "tsconfig.base.json"
+      - "tsconfig.eslint.json"
+      - "eslint.config.mjs"
       - ".github/workflows/ci.yml"
-      - "docs/**"
       - "*.md"
 
 # Cancel superseded runs on the same ref.
@@ -85,9 +50,9 @@ permissions:
   contents: read
 
 jobs:
-  # Detect whether the heavy jobs need to run. Docs-only and root .md
-  # changes leave `typescript` false, so the build/test matrix is skipped
-  # while the `check` gate still reports green.
+  # Detect whether the heavy jobs need to run. Docs-only changes leave
+  # `typescript` false, so the build/test matrix is skipped while the
+  # `check` gate still reports green.
   changes:
     name: Detect changed paths
     runs-on: ubuntu-latest
@@ -105,23 +70,18 @@ jobs:
           filters: |
             typescript:
               - "sdk/**"
-              - "relayer/**"
               - "solver/**"
-              - "mempool/**"
-              - "contracts/shared/**"
-              - "test/**"
-              - "docker/**"
               - "scripts/**"
               - "Makefile"
               - "package.json"
               - "package-lock.json"
               - ".nvmrc"
               - "tsconfig.base.json"
+              - "tsconfig.eslint.json"
+              - "eslint.config.mjs"
               - ".github/workflows/ci.yml"
 
   # Fast, dependency-free guard against committed merge-conflict markers.
-  # Runs on every PR/push (no path filter) so a half-resolved merge that
-  # leaves a bare `=======` / `======` separator fails before the build.
   conflict-markers:
     name: Conflict markers
     runs-on: ubuntu-latest
@@ -163,9 +123,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             sdk/package.json
-            relayer/package.json
             solver/package.json
-            mempool/package.json
 
       - name: Install dependencies
         run: npm ci
@@ -177,9 +135,7 @@ jobs:
 
       - name: Verify dependency tree is complete
         run: |
-          # Fail fast if the lockfile has dangling dependency edges (e.g. a
-          # package listed as a dependency of another but with no entry of its
-          # own). `npm ci`'s sync check does not catch this.
+          # Fail fast if the lockfile has dangling dependency edges.
           npm ls --all > /dev/null
           missing="$(npm query ':missing')"
           if [ "$missing" != "[]" ]; then
@@ -191,9 +147,6 @@ jobs:
       - name: Check SPDX license headers
         run: ./scripts/check-spdx-headers.sh
 
-      - name: Check generated protocol constants
-        run: node scripts/gen-protocol-constants.mjs --check
-
       - name: Build all packages
         run: make build-ts
 
@@ -203,69 +156,14 @@ jobs:
       - name: Run tests
         run: make test-ts
 
-  e2e:
-    name: End-to-end tests (Node ${{ matrix.node }})
-    runs-on: ubuntu-latest
-    needs: changes
-    if: needs.changes.outputs.typescript == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [22, 24]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
-
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Verify lockfile is in sync with manifests
-        run: |
-          npm install --package-lock-only
-          git diff --exit-code package-lock.json
-
-      - name: Verify dependency tree is complete
-        run: |
-          # Fail fast if the lockfile has dangling dependency edges (e.g. a
-          # package listed as a dependency of another but with no entry of its
-          # own). `npm ci`'s sync check does not catch this.
-          npm ls --all > /dev/null
-          missing="$(npm query ':missing')"
-          if [ "$missing" != "[]" ]; then
-            echo "::error::Lockfile has missing packages:"
-            echo "$missing"
-            exit 1
-          fi
-
-      - name: Build all packages
-        run: make build-ts
-
-      - name: Run end-to-end tests
-        run: make test-e2e
-
   # Required gate for branch protection: `CI / required`.
   #
-  # This job is the ONLY check from this workflow registered in GitHub's
-  # required-status-checks. It gates on `typescript` and `e2e` so a build
-  # failure is always visible to branch protection, while still passing green
-  # when the internal `changes` filter skips those jobs (e.g. a docs-only PR).
-  #
-  # Behaviour matrix (job-level skipping, not workflow-level):
-  #   typescript ran and passed  → gate passes  ✅
-  #   typescript ran and failed  → gate fails   ❌  (build broken, merge blocked)
-  #   typescript was skipped     → gate passes  ✅  (path filter, docs-only PR)
-  #   e2e ran and passed         → gate passes  ✅
-  #   e2e ran and failed         → gate fails   ❌  (e2e broken, merge blocked)
-  #   e2e was skipped            → gate passes  ✅  (path filter, docs-only PR)
+  # Passes when the TypeScript job succeeded or was skipped by the path filter
+  # (docs-only PR); fails when it ran and failed.
   check:
     name: required
     runs-on: ubuntu-latest
-    needs: [changes, conflict-markers, typescript, e2e]
+    needs: [changes, conflict-markers, typescript]
     if: always()
     steps:
       - name: Verify upstream jobs succeeded or were skipped
@@ -273,12 +171,10 @@ jobs:
           echo "changes:           ${{ needs.changes.result }}"
           echo "conflict-markers:  ${{ needs.conflict-markers.result }}"
           echo "typescript:        ${{ needs.typescript.result }}"
-          echo "e2e:               ${{ needs.e2e.result }}"
           for result in \
             "${{ needs.changes.result }}" \
             "${{ needs.conflict-markers.result }}" \
-            "${{ needs.typescript.result }}" \
-            "${{ needs.e2e.result }}"; do
+            "${{ needs.typescript.result }}"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               echo "::error::Upstream job did not succeed (result: $result)"
               exit 1

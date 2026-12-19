@@ -10,9 +10,9 @@ version: 2
 # by .github/workflows/labels.yml.
 
 updates:
-  # npm workspaces: root manifest plus sdk, relayer, solver, mempool, test.
+  # npm workspaces: root manifest plus sdk and solver.
   # Dependabot resolves the workspace tree from the root package.json, so a
-  # single entry covers all five workspaces' package.json files.
+  # single entry covers both workspaces' package.json files.
   - package-ecosystem: npm
     directory: "/"
     schedule:
@@ -43,22 +43,7 @@ updates:
     labels:
       - dependencies
 
-  # Docker images in docker-compose.yml (anvil, stellar/quickstart).
-  - package-ecosystem: docker
-    directory: "/"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 10
-    commit-message:
-      prefix: chore
-      include: scope
-    labels:
-      - dependencies
-      - docker
-
-  # Actions pinned across ci.yml, coverage.yml, dependency-audit.yml,
-  # differential-fuzz.yml, docs.yml, evm.yml, mutation-testing.yml,
-  # pr-title-lint.yml, soroban.yml.
+  # Actions pinned across the workflows in .github/workflows.
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

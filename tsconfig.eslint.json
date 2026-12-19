@@ -5,18 +5,9 @@
     "rootDir": "."
   },
   "include": [
-    "node-common/src/**/*",
-    "node-common/test/**/*",
     "sdk/src/**/*",
     "sdk/test/**/*",
-    "relayer/src/**/*",
-    "relayer/test/**/*",
     "solver/src/**/*",
-    "solver/test/**/*",
-    "mempool/src/**/*",
-    "mempool/test/**/*",
-    "test/**/*",
-    "scripts/**/*",
-    "docker/**/*"
+    "solver/test/**/*"
   ]
 }

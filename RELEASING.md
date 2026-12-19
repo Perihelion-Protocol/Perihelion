@@ -5,8 +5,8 @@ is in [CONTRIBUTING.md](./CONTRIBUTING.md#release-process); this file covers the
 mechanics and what is still manual.
 
 Every package currently moves together at `0.1.0` (see the CHANGELOG preamble).
-A release means one version number across the root, `sdk/`, `relayer/`,
-`solver/`, `mempool/`, `test/`, and the Soroban settlement contract.
+A release means one version number across the root, `sdk/`, `solver/`, and the
+Soroban settlement contract.
 
 ## What the tag automates
 
@@ -15,7 +15,7 @@ A release means one version number across the root, `sdk/`, `relayer/`,
 1. Fails unless every workspace `package.json` version and a
    `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md` match the tag.
 2. Runs `npm ci` and `make build-ts`.
-3. Packs `@perihelion/sdk`, `relayer`, `solver` and `mempool` into `.tgz`
+3. Packs `@perihelion/sdk` and `solver` into `.tgz`
    tarballs and writes `SHA256SUMS`.
 4. Creates a GitHub release for the tag with those files attached and generated
    notes.
@@ -23,12 +23,9 @@ A release means one version number across the root, `sdk/`, `relayer/`,
 ## What is still manual
 
 - **Contract artefacts.** The workflow does not build or attach the Soroban
-  `.wasm` or the EVM bytecode. Attach them by hand once the contracts build
-  cleanly, and record their SHA-256 hashes in the release notes, so auditors can
-  match a deployed bytecode to a tagged release. Build commands are in
-  [docs/deployment.md](./docs/deployment.md) and the `build-soroban` target in
-  the Makefile. Do not claim a contract artefact in a release until it has been
-  built from the tagged commit.
+  `.wasm`. Attach it by hand, built from the tagged commit with `make
+  build-soroban`, and record its SHA-256 hash in the release notes so a deployed
+  contract can be matched to the tag.
 - **npm publication.** `@perihelion/sdk` is published by a maintainer after the
   GitHub release is verified, using a token held by the maintainer:
 

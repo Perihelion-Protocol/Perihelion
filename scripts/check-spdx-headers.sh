@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 #
 # Verify every tracked TypeScript and Rust source file starts with the
-# project's SPDX license header, matching the convention already used by
-# the Solidity contracts (contracts/evm/**/*.sol start with
-# `// SPDX-License-Identifier: MIT`).
+# project's SPDX license header.
 #
 # Usage:
 #   ./scripts/check-spdx-headers.sh
@@ -33,8 +31,7 @@ mapfile -t FILES < <(
 MISSING=()
 for f in "${FILES[@]}"; do
   # The header must appear within the first 5 lines. This allows an
-  # optional shebang line ahead of it (e.g. relayer/src/index.ts,
-  # solver/src/index.ts) while still catching files where it's missing
+  # optional shebang line ahead of it (e.g. solver/src/cli.ts) while still catching files where it's missing
   # entirely or buried too deep to be a real header.
   if ! head -n 5 "$f" | grep -qF "$HEADER"; then
     MISSING+=("$f")

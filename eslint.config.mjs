@@ -1,4 +1,4 @@
-// ESLint flat config for the TypeScript workspaces (sdk, solver, relayer, mempool).
+// ESLint flat config for the TypeScript workspaces (sdk, solver).
 //
 // Run from the repo root with `npm run lint`. Type-aware rules read
 // `tsconfig.eslint.json`, which covers every TypeScript workspace including
@@ -18,10 +18,6 @@ export default tseslint.config(
       "**/*.mjs",
       "**/*.cjs",
       "contracts/**",
-      // Truncated on main (an editor placeholder replaced the end of the file),
-      // so they do not parse. Restore them and drop these entries.
-      "mempool/test/contract.test.ts",
-      "mempool/test/server.test.ts",
     ],
   },
   ...tseslint.configs.recommendedTypeChecked,

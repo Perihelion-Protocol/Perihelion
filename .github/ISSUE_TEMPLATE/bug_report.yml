@@ -15,11 +15,8 @@ body:
       description: Which part of the monorepo is affected?
       options:
         - contracts/soroban (Rust)
-        - contracts/evm (Solidity)
         - sdk
         - solver
-        - relayer
-        - docs
         - other / unsure
     validations:
       required: true
@@ -45,7 +42,7 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: OS, Node version, Rust/soroban-sdk version, Foundry version, network.
+      description: OS, Node version, Rust/soroban-sdk version, network.
     validations:
       required: false
   - type: textarea

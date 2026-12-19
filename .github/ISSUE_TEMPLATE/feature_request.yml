@@ -23,7 +23,6 @@ body:
       label: Skill track
       options:
         - Rust / Soroban
-        - Solidity
         - TypeScript
         - Documentation
         - Cross-cutting / unsure
